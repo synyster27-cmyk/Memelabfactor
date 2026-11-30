@@ -44,7 +44,17 @@ data class CaptionItem(
     var scale: Float = 1.0f,
     override var visible: Boolean = true,
     override var opacity: Float = 1.0f,
-    var rotationDeg: Float = 0f
+    var rotationDeg: Float = 0f,
+
+    var fontFamily: String = "sans-serif-black",
+    var fontSizeSp: Float = 30f,
+    var bold: Boolean = true,
+    var italic: Boolean = false,
+
+    var outlineEnabled: Boolean = true,
+    var outlineColor: Int = android.graphics.Color.BLACK,
+    var outlineWidth: Float = 0.14f
 ) : CanvasElement {
+
     override fun cloneItem(): CanvasElement = copy()
 }
