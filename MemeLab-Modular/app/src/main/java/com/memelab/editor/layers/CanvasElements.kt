@@ -43,7 +43,8 @@ internal data class CaptionItem(
     var yRatio: Float,
     var scale: Float = 1.0f,
     override var visible: Boolean = true,
-    override var opacity: Float = 1.0f
+    override var opacity: Float = 1.0f,
+    var rotationDeg: Float = 0f
 ) : CanvasElement {
     override fun cloneItem(): CanvasElement = copy()
 }
