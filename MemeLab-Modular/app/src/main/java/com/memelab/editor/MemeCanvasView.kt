@@ -1,0 +1,982 @@
+package com.memelab.editor
+
+import android.content.Context
+
+import android.content.ContentValues
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.OutputStream
+import com.memelab.editor.text.TextRenderer
+import com.memelab.editor.tools.BrushTool
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+class MemeCanvasView(context: Context) : View(context) {
+    var onCaptionTap: ((Int, String, Int, Float) -> Unit)? = null
+    var onColorSampled: ((Int, Boolean) -> Unit)? = null
+    var onLayersChanged: (() -> Unit)? = null
+
+    private val elements = mutableListOf<CanvasElement>()
+    private val history = EditorHistory<List<CanvasElement>>(maxStates = 25)
+
+    private var tool = EditorTool.MOVE
+    private var brushStyle = BrushStyle.PEN
+    private var color = Color.RED
+    private var brushSize = 18f
+    private var strokeSmoothing = 0.55f
+
+    var activeLayerIndex: Int? = null
+        private set
+
+    private var draggedCaptionIndex: Int? = null
+    private var draggedImageIndex: Int? = null
+
+    private var activeStrokeTargetIndex: Int? = null
+    private var activeStrokeIsImage = false
+    private var strokeBuffer: Bitmap? = null
+    private var strokeBufferCanvas: Canvas? = null
+    private var strokeAlpha = 255
+    private var strokeBlurRadius = 0f
+
+    private var smoothedX = 0f
+    private var smoothedY = 0f
+    private var prevMidX = 0f
+    private var prevMidY = 0f
+    private var strokePath = Path()
+
+    private var pinchInitialDist = 0f
+    private var pinchInitialScale = 1.0f
+    private var pinchInitialAngle = 0f
+    private var pinchInitialRotation = 0f
+    private var dragOffsetX = 0f
+    private var dragOffsetY = 0f
+
+    private var downX = 0f
+    private var downY = 0f
+    private var movedBeyondTap = false
+
+    private var isSamplingColor = false
+    private var loupeX = 0f
+    private var loupeY = 0f
+    private var sampledColor = Color.RED
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        isFilterBitmap = true
+    }
+
+    private val imageDrawPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        isFilterBitmap = true
+    }
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val strokeCommitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        isFilterBitmap = true
+    }
+
+    private fun createBlankCanvasBitmap(): Bitmap {
+        val w = maxOf(width, 720)
+        val h = maxOf(height, 720)
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(true)
+        }
+    }
+
+    fun addBlankPaintLayer() {
+        saveState()
+        val paintCount = elements.count { it is PaintLayer } + 1
+        elements.add(
+            PaintLayer(
+                bitmap = createBlankCanvasBitmap(),
+                label = "Layer $paintCount"
+            )
+        )
+        activeLayerIndex = elements.lastIndex
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    fun selectLayer(index: Int) {
+        if (index in elements.indices) {
+            activeLayerIndex = index
+            onLayersChanged?.invoke()
+            invalidate()
+        }
+    }
+
+    fun toggleLayerVisibility(index: Int) {
+        val item = elements.getOrNull(index) ?: return
+        saveState()
+        item.visible = !item.visible
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    fun setActiveLayerOpacity(opacity: Float) {
+        val idx = activeLayerIndex ?: return
+        val item = elements.getOrNull(idx) ?: return
+        item.opacity = opacity.coerceIn(0f, 1f)
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    fun getActiveLayerOpacity(): Float? =
+        activeLayerIndex?.let { elements.getOrNull(it)?.opacity }
+
+    fun deleteActiveLayer() {
+        val idx = activeLayerIndex ?: return
+        if (idx in elements.indices) {
+            saveState()
+            elements.removeAt(idx)
+            activeLayerIndex = elements.indices.lastOrNull()
+            onLayersChanged?.invoke()
+            invalidate()
+        }
+    }
+
+    fun getLayerStackTopToBottom(): List<LayerCardInfo> {
+        var photoCounter = 0
+        var paintCounter = 0
+        var textCounter = 0
+        val baseTitles = elements.map { item ->
+            when (item) {
+                is ImageLayer -> {
+                    photoCounter += 1
+                    "Photo $photoCounter"
+                }
+                is PaintLayer -> {
+                    paintCounter += 1
+                    item.label.ifBlank { "Draw $paintCounter" }
+                }
+                is CaptionItem -> {
+                    textCounter += 1
+                    "Text $textCounter"
+                }
+            }
+        }
+        return elements.indices.reversed().map { idx ->
+            val item = elements[idx]
+            val thumb = when (item) {
+                is ImageLayer -> Bitmap.createScaledBitmap(item.bitmap, 64, 64, true)
+                is PaintLayer -> {
+                    val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(b)
+                    c.drawColor(Color.WHITE)
+                    c.drawBitmap(
+                        item.bitmap,
+                        Rect(0, 0, item.bitmap.width, item.bitmap.height),
+                        RectF(0f, 0f, 64f, 64f),
+                        imageDrawPaint
+                    )
+                    b
+                }
+                is CaptionItem -> {
+                    val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(b)
+                    c.drawColor(Color.parseColor("#2A2F40"))
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = item.color
+                        textSize = 24f
+                        textAlign = Paint.Align.CENTER
+                        typeface = Typeface.DEFAULT_BOLD
+                    }
+                    c.drawText("T", 32f, 40f, tp)
+                    b
+                }
+            }
+            LayerCardInfo(
+                index = idx,
+                title = baseTitles[idx],
+                visible = item.visible,
+                opacity = item.opacity,
+                thumbnail = thumb
+            )
+        }
+    }
+
+    fun setTool(value: EditorTool) {
+        tool = value
+        if (value != EditorTool.EYEDROPPER) {
+            isSamplingColor = false
+        }
+        invalidate()
+    }
+
+    fun setBrushStyle(style: BrushStyle) {
+        brushStyle = style
+    }
+
+    fun setColor(value: Int) {
+        color = value
+    }
+
+    fun setBrushSize(value: Float) {
+        brushSize = value.coerceIn(2f, 120f)
+    }
+
+    fun setStrokeSmoothing(value: Float) {
+        strokeSmoothing = value.coerceIn(0f, 0.9f)
+    }
+
+    private fun snapshot(): List<CanvasElement> = elements.map { it.cloneItem() }
+
+    private fun saveState() {
+        history.pushUndo(snapshot())
+    }
+
+    // FIXED: Explicitly handle the nullable activeLayerIndex.
+    private fun syncActiveAfterHistory() {
+        if (activeLayerIndex == null || activeLayerIndex !in elements.indices) {
+            activeLayerIndex = elements.indices.lastOrNull()
+        }
+        onLayersChanged?.invoke()
+    }
+
+    fun undo() {
+        val previous = history.undo(snapshot()) ?: return
+        elements.clear()
+        elements.addAll(previous)
+        syncActiveAfterHistory()
+        invalidate()
+    }
+
+    fun redo() {
+        val next = history.redo(snapshot()) ?: return
+        elements.clear()
+        elements.addAll(next)
+        syncActiveAfterHistory()
+        invalidate()
+    }
+
+    fun addImage(bitmap: Bitmap) {
+        saveState()
+        val maxSide = 1280
+        val scale = min(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+        val mutableMain = scaled.copy(Bitmap.Config.ARGB_8888, true).apply {
+            setHasAlpha(true)
+        }
+        val mutableBackup = scaled.copy(Bitmap.Config.ARGB_8888, true).apply {
+            setHasAlpha(true)
+        }
+
+        val existingImages = elements.count { it is ImageLayer }
+        val shift = ((existingImages % 4) - 1.5f) * 0.05f
+        elements.add(
+            ImageLayer(
+                bitmap = mutableMain,
+                originalBitmap = mutableBackup,
+                xRatio = (0.5f + shift).coerceIn(0.2f, 0.8f),
+                yRatio = (0.5f + shift).coerceIn(0.2f, 0.8f),
+                userScale = 0.85f,
+                rotationDeg = 0f
+            )
+        )
+        activeLayerIndex = elements.lastIndex
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    fun addCaption(text: String, captionColor: Int = color, scale: Float = 1.0f) {
+        saveState()
+        val existingCount = elements.count { it is CaptionItem }
+        val yRatio = when (existingCount) {
+            0 -> 0.14f
+            1 -> 0.86f
+            else -> (0.28f + (existingCount % 4) * 0.14f)
+        }
+        elements.add(CaptionItem(text.uppercase(), captionColor, 0.5f, yRatio, scale.coerceIn(0.5f, 2.0f)))
+        activeLayerIndex = elements.lastIndex
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    fun updateCaptionAt(index: Int, newText: String, newColor: Int, newScale: Float) {
+        val item = elements.getOrNull(index) as? CaptionItem ?: return
+        saveState()
+        item.text = newText
+        item.color = newColor
+        item.scale = newScale.coerceIn(0.5f, 2.0f)
+        invalidate()
+    }
+
+    fun removeElementAt(index: Int) {
+        if (index in elements.indices) {
+            saveState()
+            elements.removeAt(index)
+            syncActiveAfterHistory()
+            invalidate()
+        }
+    }
+
+    fun clearArtwork() {
+        saveState()
+        elements.clear()
+        activeLayerIndex = null
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    private fun imageMetrics(layer: ImageLayer): ImageMetrics {
+        val img = layer.bitmap
+        val baseScale = min(width.toFloat() / img.width, height.toFloat() / img.height)
+        val totalScale = baseScale * layer.userScale
+        val cx = width * layer.xRatio
+        val cy = height * layer.yRatio
+        return ImageMetrics(cx, cy, totalScale, img.width * totalScale, img.height * totalScale)
+    }
+
+    private data class ImageMetrics(
+        val cx: Float,
+        val cy: Float,
+        val totalScale: Float,
+        val drawnW: Float,
+        val drawnH: Float
+    )
+
+    private fun viewToBitmapPoint(layer: ImageLayer, vx: Float, vy: Float): FloatArray? {
+        if (width <= 0 || height <= 0) return null
+        val m = imageMetrics(layer)
+        val dx = vx - m.cx
+        val dy = vy - m.cy
+        val rad = Math.toRadians((-layer.rotationDeg).toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        val unrotX = dx * cosA - dy * sinA
+        val unrotY = dx * sinA + dy * cosA
+        val bx = (unrotX / m.totalScale) + (layer.bitmap.width * 0.5f)
+        val by = (unrotY / m.totalScale) + (layer.bitmap.height * 0.5f)
+        return floatArrayOf(bx, by)
+    }
+
+    private fun isPointInsideImage(layer: ImageLayer, vx: Float, vy: Float): Boolean {
+        val pt = viewToBitmapPoint(layer, vx, vy) ?: return false
+        return pt[0] in 0f..layer.bitmap.width.toFloat() && pt[1] in 0f..layer.bitmap.height.toFloat()
+    }
+
+    private fun beginStrokeSession(targetIdx: Int, isImage: Boolean, startX: Float, startY: Float) {
+        activeStrokeTargetIndex = targetIdx
+        activeStrokeIsImage = isImage
+
+        val targetW: Int
+        val targetH: Int
+        val mappedStartX: Float
+        val mappedStartY: Float
+        val scaleToTarget: Float
+
+        if (isImage) {
+            val imgLayer = elements[targetIdx] as ImageLayer
+            targetW = imgLayer.bitmap.width
+            targetH = imgLayer.bitmap.height
+            val pt = viewToBitmapPoint(imgLayer, startX, startY)
+            mappedStartX = pt?.get(0) ?: (targetW * 0.5f)
+            mappedStartY = pt?.get(1) ?: (targetH * 0.5f)
+            val m = imageMetrics(imgLayer)
+            scaleToTarget = (1f / m.totalScale).coerceAtLeast(0.1f)
+        } else {
+            val pLayer = elements[targetIdx] as PaintLayer
+            targetW = pLayer.bitmap.width
+            targetH = pLayer.bitmap.height
+            val vw = maxOf(width, 1).toFloat()
+            val vh = maxOf(height, 1).toFloat()
+            mappedStartX = (startX / vw) * targetW
+            mappedStartY = (startY / vh) * targetH
+            scaleToTarget = (targetW.toFloat() / maxOf(width, 1).toFloat()).coerceAtLeast(0.1f)
+        }
+
+        val buf = Bitmap.createBitmap(targetW.coerceAtLeast(1), targetH.coerceAtLeast(1), Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(true)
+        }
+        strokeBuffer = buf
+        strokeBufferCanvas = Canvas(buf)
+
+        val baseStrokeWidth = (brushSize * scaleToTarget).coerceAtLeast(1.5f)
+        val appearance = BrushTool.configure(
+            paint = strokePaint,
+            style = brushStyle,
+            color = color,
+            baseWidth = baseStrokeWidth,
+            eraser = tool == EditorTool.ERASER
+        )
+        strokeAlpha = appearance.alpha
+        strokeBlurRadius = appearance.blurRadius
+
+        smoothedX = mappedStartX
+        smoothedY = mappedStartY
+        prevMidX = mappedStartX
+        prevMidY = mappedStartY
+
+        strokePath = Path().apply {
+            moveTo(mappedStartX, mappedStartY)
+            lineTo(mappedStartX + 0.01f, mappedStartY + 0.01f)
+        }
+        strokeBufferCanvas?.drawPath(strokePath, strokePaint)
+        strokePath.reset()
+        strokePath.moveTo(mappedStartX, mappedStartY)
+    }
+
+    private fun appendStrokePoint(rawVx: Float, rawVy: Float) {
+        val idx = activeStrokeTargetIndex ?: return
+        val bufCanvas = strokeBufferCanvas ?: return
+
+        val tx: Float
+        val ty: Float
+        if (activeStrokeIsImage) {
+            val imgLayer = elements.getOrNull(idx) as? ImageLayer ?: return
+            val pt = viewToBitmapPoint(imgLayer, rawVx, rawVy) ?: return
+            tx = pt[0]
+            ty = pt[1]
+        } else {
+            val pLayer = elements.getOrNull(idx) as? PaintLayer ?: return
+            val vw = maxOf(width, 1).toFloat()
+            val vh = maxOf(height, 1).toFloat()
+            tx = (rawVx / vw) * pLayer.bitmap.width
+            ty = (rawVy / vh) * pLayer.bitmap.height
+        }
+
+        val alphaFollow = (1f - strokeSmoothing).coerceIn(0.1f, 1.0f)
+        smoothedX += (tx - smoothedX) * alphaFollow
+        smoothedY += (ty - smoothedY) * alphaFollow
+
+        val midX = (prevMidX + smoothedX) * 0.5f
+        val midY = (prevMidY + smoothedY) * 0.5f
+
+        strokePath.quadTo(prevMidX, prevMidY, midX, midY)
+        bufCanvas.drawPath(strokePath, strokePaint)
+        strokePath.reset()
+        strokePath.moveTo(midX, midY)
+
+        prevMidX = midX
+        prevMidY = midY
+    }
+
+    private fun finishStrokeSession(commitToLayer: Boolean) {
+        val idx = activeStrokeTargetIndex
+        val buf = strokeBuffer
+
+        if (commitToLayer && idx != null && buf != null) {
+            if (activeStrokeIsImage) {
+                val imgLayer = elements.getOrNull(idx) as? ImageLayer
+                if (imgLayer != null) {
+                    val targetCanvas = Canvas(imgLayer.bitmap)
+                    if (tool == EditorTool.ERASER) {
+                        strokeCommitPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                        strokeCommitPaint.alpha = 255
+                    } else {
+                        strokeCommitPaint.xfermode = null
+                        strokeCommitPaint.alpha = strokeAlpha
+                    }
+                    targetCanvas.drawBitmap(buf, 0f, 0f, strokeCommitPaint)
+                    strokeCommitPaint.xfermode = null
+                    strokeCommitPaint.alpha = 255
+                }
+            } else {
+                val pLayer = elements.getOrNull(idx) as? PaintLayer
+                if (pLayer != null) {
+                    val targetCanvas = Canvas(pLayer.bitmap)
+                    if (tool == EditorTool.ERASER) {
+                        strokeCommitPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                        strokeCommitPaint.alpha = 255
+                    } else {
+                        strokeCommitPaint.xfermode = null
+                        strokeCommitPaint.alpha = strokeAlpha
+                    }
+                    targetCanvas.drawBitmap(buf, 0f, 0f, strokeCommitPaint)
+                    strokeCommitPaint.xfermode = null
+                    strokeCommitPaint.alpha = 255
+                }
+            }
+        }
+
+        buf?.recycle()
+        strokeBuffer = null
+        strokeBufferCanvas = null
+        activeStrokeTargetIndex = null
+        activeStrokeIsImage = false
+        strokePath.reset()
+    }
+
+    private fun renderArtwork(canvas: Canvas, includeSelectionGuides: Boolean) {
+        canvas.drawColor(Color.WHITE)
+        elements.forEachIndexed { idx, item ->
+            if (!item.visible) return@forEachIndexed
+            val isLiveStrokeTarget = strokeBuffer != null && idx == activeStrokeTargetIndex
+            when (item) {
+                is ImageLayer -> {
+                    drawImageLayer(
+                        canvas = canvas,
+                        layer = item,
+                        liveStrokeBitmap = if (isLiveStrokeTarget && activeStrokeIsImage) strokeBuffer else null
+                    )
+                    if (includeSelectionGuides && idx == activeLayerIndex) {
+                        drawImageSelectionOutline(canvas, item)
+                    }
+                }
+                is PaintLayer -> drawPaintLayer(
+                    canvas = canvas,
+                    layer = item,
+                    liveStrokeBitmap = if (isLiveStrokeTarget && !activeStrokeIsImage) strokeBuffer else null
+                )
+                is CaptionItem -> drawCaption(canvas, item)
+            }
+        }
+    }
+
+    private fun drawPaintLayer(canvas: Canvas, layer: PaintLayer, liveStrokeBitmap: Bitmap?) {
+        if (width <= 0 || height <= 0) return
+        val alphaInt = (layer.opacity.coerceIn(0f, 1f) * 255f).toInt()
+        val srcRect = Rect(0, 0, layer.bitmap.width, layer.bitmap.height)
+        val dstRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+
+        imageDrawPaint.alpha = alphaInt
+        canvas.drawBitmap(layer.bitmap, srcRect, dstRect, imageDrawPaint)
+
+        if (liveStrokeBitmap != null) {
+            if (tool == EditorTool.ERASER) {
+                strokeCommitPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                strokeCommitPaint.alpha = alphaInt
+            } else {
+                strokeCommitPaint.xfermode = null
+                strokeCommitPaint.alpha = ((strokeAlpha / 255f) * (alphaInt / 255f) * 255f).toInt().coerceIn(0, 255)
+            }
+            canvas.drawBitmap(liveStrokeBitmap, srcRect, dstRect, strokeCommitPaint)
+            strokeCommitPaint.xfermode = null
+            strokeCommitPaint.alpha = 255
+        }
+        imageDrawPaint.alpha = 255
+    }
+
+    private fun drawImageLayer(canvas: Canvas, layer: ImageLayer, liveStrokeBitmap: Bitmap?) {
+        if (width <= 0 || height <= 0) return
+        val m = imageMetrics(layer)
+        val alphaInt = (layer.opacity.coerceIn(0f, 1f) * 255f).toInt()
+        val matrix = Matrix().apply {
+            postTranslate(-layer.bitmap.width * 0.5f, -layer.bitmap.height * 0.5f)
+            postScale(m.totalScale, m.totalScale)
+            postRotate(layer.rotationDeg)
+            postTranslate(m.cx, m.cy)
+        }
+        imageDrawPaint.alpha = alphaInt
+        canvas.drawBitmap(layer.bitmap, matrix, imageDrawPaint)
+
+        if (liveStrokeBitmap != null) {
+            if (tool == EditorTool.ERASER) {
+                strokeCommitPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                strokeCommitPaint.alpha = alphaInt
+            } else {
+                strokeCommitPaint.xfermode = null
+                strokeCommitPaint.alpha = ((strokeAlpha / 255f) * (alphaInt / 255f) * 255f).toInt().coerceIn(0, 255)
+            }
+            canvas.drawBitmap(liveStrokeBitmap, matrix, strokeCommitPaint)
+            strokeCommitPaint.xfermode = null
+            strokeCommitPaint.alpha = 255
+        }
+        imageDrawPaint.alpha = 255
+    }
+
+    private fun drawImageSelectionOutline(canvas: Canvas, layer: ImageLayer) {
+        val m = imageMetrics(layer)
+        canvas.save()
+        canvas.translate(m.cx, m.cy)
+        canvas.rotate(layer.rotationDeg)
+        val halfW = m.drawnW * 0.5f
+        val halfH = m.drawnH * 0.5f
+
+        paint.xfermode = null
+        paint.alpha = 255
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.color = Color.parseColor("#7C3AED")
+        canvas.drawRect(-halfW, -halfH, halfW, halfH, paint)
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        val r = 10f
+        canvas.drawCircle(-halfW, -halfH, r, paint)
+        canvas.drawCircle(halfW, -halfH, r, paint)
+        canvas.drawCircle(-halfW, halfH, r, paint)
+        canvas.drawCircle(halfW, halfH, r, paint)
+        canvas.restore()
+    }
+
+    private fun captionBounds(caption: CaptionItem): RectF =
+        TextRenderer.bounds(caption, width, height, paint)
+
+    private fun drawCaption(canvas: Canvas, caption: CaptionItem) {
+        TextRenderer.draw(canvas, caption, width, height, paint)
+    }
+
+    private fun sampleColorAt(x: Float, y: Float): Int {
+        if (width <= 0 || height <= 0) return color
+        val clampedX = x.toInt().coerceIn(0, width - 1)
+        val clampedY = y.toInt().coerceIn(0, height - 1)
+        val temp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val tempCanvas = Canvas(temp)
+        renderArtwork(tempCanvas, includeSelectionGuides = false)
+        val pixel = temp.getPixel(clampedX, clampedY)
+        temp.recycle()
+        return Color.rgb(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        renderArtwork(canvas, includeSelectionGuides = true)
+
+        if (isSamplingColor && width > 0 && height > 0) {
+            val radius = (min(width, height) * 0.11f).coerceIn(48f, 96f)
+            val lensCenterX = loupeX.coerceIn(radius + 12f, width - radius - 12f)
+            val lensCenterY = (loupeY - radius * 1.65f).coerceIn(radius + 12f, height - radius - 12f)
+
+            paint.xfermode = null
+            paint.alpha = 255
+            paint.style = Paint.Style.FILL
+            paint.color = sampledColor
+            canvas.drawCircle(lensCenterX, lensCenterY, radius, paint)
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 7f
+            paint.color = Color.WHITE
+            canvas.drawCircle(lensCenterX, lensCenterY, radius, paint)
+
+            paint.strokeWidth = 3f
+            paint.color = Color.BLACK
+            canvas.drawCircle(lensCenterX, lensCenterY, radius + 3.5f, paint)
+
+            paint.strokeWidth = 2.5f
+            paint.color = if (Color.luminance(sampledColor) > 0.5) Color.BLACK else Color.WHITE
+            canvas.drawLine(lensCenterX - 12f, lensCenterY, lensCenterX + 12f, lensCenterY, paint)
+            canvas.drawLine(lensCenterX, lensCenterY - 12f, lensCenterX, lensCenterY + 12f, paint)
+        }
+    }
+
+    private fun hitTestCaptionIndex(x: Float, y: Float): Int? {
+        for (i in elements.indices.reversed()) {
+            val item = elements[i]
+            if (item.visible && item is CaptionItem && captionBounds(item).contains(x, y)) {
+                return i
+            }
+        }
+        return null
+    }
+
+    private fun hitTestImageIndex(x: Float, y: Float): Int? {
+        if (width <= 0 || height <= 0) return null
+        for (i in elements.indices.reversed()) {
+            val item = elements[i]
+            if (item.visible && item is ImageLayer && isPointInsideImage(item, x, y)) {
+                return i
+            }
+        }
+        return null
+    }
+
+    private fun pointerDistance(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        return hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+    }
+
+    private fun pointerAngleDeg(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        return Math.toDegrees(
+            atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble())
+        ).toFloat()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val x = event.x
+        val y = event.y
+
+        if (tool == EditorTool.EYEDROPPER) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    isSamplingColor = true
+                    loupeX = x
+                    loupeY = y
+                    sampledColor = sampleColorAt(x, y)
+                    onColorSampled?.invoke(sampledColor, false)
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    sampledColor = sampleColorAt(x, y)
+                    isSamplingColor = false
+                    onColorSampled?.invoke(sampledColor, true)
+                    invalidate()
+                    return true
+                }
+            }
+            return true
+        }
+
+        if (tool == EditorTool.BRUSH || tool == EditorTool.ERASER) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    finishStrokeSession(commitToLayer = false)
+
+                    val activeElem = activeLayerIndex?.let { elements.getOrNull(it) }
+                    if (activeElem != null && !activeElem.visible) {
+                        return true
+                    }
+
+                    if (activeElem is ImageLayer) {
+                        saveState()
+                        beginStrokeSession(activeLayerIndex!!, isImage = true, startX = x, startY = y)
+                        invalidate()
+                        return true
+                    }
+
+                    if (activeElem is PaintLayer) {
+                        saveState()
+                        beginStrokeSession(activeLayerIndex!!, isImage = false, startX = x, startY = y)
+                        invalidate()
+                        return true
+                    }
+
+                    val hitImgIdx = hitTestImageIndex(x, y)
+                    if (hitImgIdx != null) {
+                        saveState()
+                        activeLayerIndex = hitImgIdx
+                        onLayersChanged?.invoke()
+                        beginStrokeSession(hitImgIdx, isImage = true, startX = x, startY = y)
+                        invalidate()
+                        return true
+                    }
+
+                    saveState()
+                    val paintCount = elements.count { it is PaintLayer } + 1
+                    val newPaintLayer = PaintLayer(
+                        bitmap = createBlankCanvasBitmap(),
+                        label = "Layer $paintCount"
+                    )
+                    elements.add(newPaintLayer)
+                    activeLayerIndex = elements.lastIndex
+                    onLayersChanged?.invoke()
+                    beginStrokeSession(elements.lastIndex, isImage = false, startX = x, startY = y)
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (activeStrokeTargetIndex != null) {
+                        for (h in 0 until event.historySize) {
+                            appendStrokePoint(event.getHistoricalX(h), event.getHistoricalY(h))
+                        }
+                        appendStrokePoint(x, y)
+                        invalidate()
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (activeStrokeTargetIndex != null) {
+                        appendStrokePoint(x, y)
+                        finishStrokeSession(commitToLayer = true)
+                        onLayersChanged?.invoke()
+                        invalidate()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = x
+                downY = y
+                movedBeyondTap = false
+                draggedCaptionIndex = null
+                draggedImageIndex = null
+                pinchInitialDist = 0f
+
+                val touchedCaption = hitTestCaptionIndex(x, y)
+                if (touchedCaption != null) {
+                    saveState()
+                    activeLayerIndex = touchedCaption
+                    draggedCaptionIndex = touchedCaption
+                    onLayersChanged?.invoke()
+                    invalidate()
+                    return true
+                }
+
+                val touchedImage = hitTestImageIndex(x, y)
+                if (touchedImage != null) {
+                    saveState()
+                    activeLayerIndex = touchedImage
+                    draggedImageIndex = touchedImage
+                    onLayersChanged?.invoke()
+                    val layer = elements[touchedImage] as ImageLayer
+                    dragOffsetX = x - (width * layer.xRatio)
+                    dragOffsetY = y - (height * layer.yRatio)
+                    invalidate()
+                    return true
+                }
+
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val imgIdx = draggedImageIndex ?: activeLayerIndex
+                val imgLayer = imgIdx?.let { elements.getOrNull(it) as? ImageLayer }
+                if (imgLayer != null && imgLayer.visible && event.pointerCount >= 2) {
+                    if (draggedImageIndex == null) {
+                        saveState()
+                        draggedImageIndex = imgIdx
+                    }
+                    pinchInitialDist = pointerDistance(event).coerceAtLeast(1f)
+                    pinchInitialScale = imgLayer.userScale
+                    pinchInitialAngle = pointerAngleDeg(event)
+                    pinchInitialRotation = imgLayer.rotationDeg
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(x - downX, y - downY) > 14f) {
+                    movedBeyondTap = true
+                }
+
+                val capIdx = draggedCaptionIndex
+                val caption = capIdx?.let { elements.getOrNull(it) as? CaptionItem }
+                if (caption != null && caption.visible && width > 0 && height > 0) {
+                    caption.xRatio = (x / width).coerceIn(0.08f, 0.92f)
+                    caption.yRatio = (y / height).coerceIn(0.08f, 0.92f)
+                    invalidate()
+                    return true
+                }
+
+                val imgIdx = draggedImageIndex
+                val imgLayer = imgIdx?.let { elements.getOrNull(it) as? ImageLayer }
+                if (imgLayer != null && imgLayer.visible && width > 0 && height > 0) {
+                    if (event.pointerCount >= 2) {
+                        val dist = pointerDistance(event)
+                        val angle = pointerAngleDeg(event)
+                        if (pinchInitialDist <= 0f) {
+                            pinchInitialDist = dist.coerceAtLeast(1f)
+                            pinchInitialScale = imgLayer.userScale
+                            pinchInitialAngle = angle
+                            pinchInitialRotation = imgLayer.rotationDeg
+                        } else if (dist > 1f) {
+                            imgLayer.userScale = (pinchInitialScale * (dist / pinchInitialDist)).coerceIn(0.15f, 4.0f)
+                            imgLayer.rotationDeg = (pinchInitialRotation + (angle - pinchInitialAngle)) % 360f
+                        }
+                        val midX = (event.getX(0) + event.getX(1)) * 0.5f
+                        val midY = (event.getY(0) + event.getY(1)) * 0.5f
+                        imgLayer.xRatio = (midX / width).coerceIn(0.02f, 0.98f)
+                        imgLayer.yRatio = (midY / height).coerceIn(0.02f, 0.98f)
+                    } else {
+                        imgLayer.xRatio = ((x - dragOffsetX) / width).coerceIn(0.02f, 0.98f)
+                        imgLayer.yRatio = ((y - dragOffsetY) / height).coerceIn(0.02f, 0.98f)
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                pinchInitialDist = 0f
+                val imgLayer = draggedImageIndex?.let { elements.getOrNull(it) as? ImageLayer }
+                if (imgLayer != null && event.pointerCount >= 2) {
+                    val remainingIdx = if (event.actionIndex == 0) 1 else 0
+                    dragOffsetX = event.getX(remainingIdx) - (width * imgLayer.xRatio)
+                    dragOffsetY = event.getY(remainingIdx) - (height * imgLayer.yRatio)
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val capIdx = draggedCaptionIndex
+                if (capIdx != null) {
+                    draggedCaptionIndex = null
+                    val caption = elements.getOrNull(capIdx) as? CaptionItem
+                    if (!movedBeyondTap && event.actionMasked == MotionEvent.ACTION_UP && caption != null) {
+                        history.discardLatestUndo()
+                        onCaptionTap?.invoke(capIdx, caption.text, caption.color, caption.scale)
+                    }
+                    invalidate()
+                    return true
+                }
+
+                if (draggedImageIndex != null) {
+                    if (!movedBeyondTap) {
+                        history.discardLatestUndo()
+                    }
+                    draggedImageIndex = null
+                    pinchInitialDist = 0f
+                    invalidate()
+                    return true
+                }
+            }
+        }
+        return true
+    }
+
+    fun exportBitmap(includeSelectionGuides: Boolean = false): Bitmap {
+        val out = Bitmap.createBitmap(maxOf(width, 1), maxOf(height, 1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        renderArtwork(canvas, includeSelectionGuides = includeSelectionGuides)
+        return out
+    }
+}
