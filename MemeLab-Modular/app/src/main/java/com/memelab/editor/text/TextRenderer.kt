@@ -1,7 +1,6 @@
 package com.memelab.editor.text
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import com.memelab.editor.CaptionItem
@@ -16,9 +15,34 @@ object TextRenderer {
         viewWidth: Int,
         viewHeight: Int
     ): Float {
-        return minOf(viewWidth, viewHeight)
-            .let { (it * 0.068f).coerceIn(34f, 84f) } *
+
+        val base = minOf(viewWidth, viewHeight) *
+            (caption.fontSizeSp / 420f)
+
+        return base.coerceIn(12f, 150f) *
             caption.scale
+    }
+
+    private fun configurePaint(
+        caption: CaptionItem,
+        paint: Paint,
+        size: Float
+    ) {
+        paint.typeface = FontManager.getTypeface(
+            caption.fontFamily,
+            caption.bold,
+            caption.italic
+        )
+
+        paint.textSize = size
+        paint.textAlign = Paint.Align.CENTER
+        paint.isAntiAlias = true
+    }
+
+    private fun getLines(text: String): List<String> {
+        return text.split("\n").ifEmpty {
+            listOf("")
+        }
     }
 
     fun bounds(
@@ -27,19 +51,27 @@ object TextRenderer {
         viewHeight: Int,
         paint: Paint
     ): RectF {
-        val size = textSizePx(caption, viewWidth, viewHeight)
 
-        paint.typeface = FontManager.defaultTypeface()
-        paint.textSize = size
+        val size = textSizePx(
+            caption,
+            viewWidth,
+            viewHeight
+        )
 
-        val measuredWidth = paint.measureText(caption.text)
-            .coerceAtLeast(size)
+        configurePaint(caption, paint, size)
 
-        val padX = size * 0.65f
-        val padY = size * 0.85f
+        val lines = getLines(caption.text)
 
-        val halfWidth = measuredWidth / 2f + padX
-        val halfHeight = size + padY
+        val maxWidth = lines.maxOfOrNull {
+            paint.measureText(it)
+        } ?: size
+
+        val metrics = paint.fontMetrics
+        val lineHeight = metrics.descent - metrics.ascent
+
+        val halfWidth = maxWidth / 2f + size * 0.65f
+        val halfHeight =
+            (lineHeight * lines.size) / 2f + size * 0.45f
 
         val radians = Math.toRadians(
             caption.rotationDeg.toDouble()
@@ -72,6 +104,7 @@ object TextRenderer {
         viewHeight: Int,
         paint: Paint
     ) {
+
         val cx = viewWidth * caption.xRatio
         val cy = viewHeight * caption.yRatio
 
@@ -81,9 +114,21 @@ object TextRenderer {
             viewHeight
         )
 
+        val lines = getLines(caption.text)
+
         val alpha = (
             caption.opacity.coerceIn(0f, 1f) * 255f
         ).toInt()
+
+        configurePaint(caption, paint, size)
+
+        val metrics = paint.fontMetrics
+        val lineHeight = metrics.descent - metrics.ascent
+
+        val firstBaseline =
+            cy -
+                ((lines.size - 1) * lineHeight / 2f) -
+                ((metrics.ascent + metrics.descent) / 2f)
 
         canvas.save()
 
@@ -93,34 +138,45 @@ object TextRenderer {
             cy
         )
 
-        paint.xfermode = null
         paint.alpha = alpha
-        paint.typeface = FontManager.defaultTypeface()
-        paint.textAlign = Paint.Align.CENTER
-        paint.textSize = size
+        paint.xfermode = null
 
-        // Black outline
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = (size * 0.14f).coerceAtLeast(5f)
-        paint.color = Color.BLACK
+        if (caption.outlineEnabled) {
 
-        canvas.drawText(
-            caption.text,
-            cx,
-            cy,
-            paint
-        )
+            paint.style = Paint.Style.STROKE
 
-        // Main text
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeCap = Paint.Cap.ROUND
+
+            paint.strokeWidth = (
+                size * caption.outlineWidth
+            ).coerceIn(0f, size * 0.5f)
+
+            paint.color = caption.outlineColor
+
+            lines.forEachIndexed { index, line ->
+
+                canvas.drawText(
+                    line,
+                    cx,
+                    firstBaseline + index * lineHeight,
+                    paint
+                )
+            }
+        }
+
         paint.style = Paint.Style.FILL
         paint.color = caption.color
 
-        canvas.drawText(
-            caption.text,
-            cx,
-            cy,
-            paint
-        )
+        lines.forEachIndexed { index, line ->
+
+            canvas.drawText(
+                line,
+                cx,
+                firstBaseline + index * lineHeight,
+                paint
+            )
+        }
 
         canvas.restore()
 
