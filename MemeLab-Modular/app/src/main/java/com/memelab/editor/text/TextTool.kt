@@ -1,13 +1,11 @@
 package com.memelab.editor.text
 
 import android.app.Activity
-import android.app.Dialog as AndroidDialog
-import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.net.Uri
-import android.view.Window
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -40,12 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.ViewTreeLifecycleOwner
-import androidx.lifecycle.ViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.ViewTreeSavedStateRegistryOwner
 import com.memelab.editor.CaptionItem
 import java.io.File
 
@@ -81,8 +73,9 @@ object TextTool {
         onApply: (CaptionItem) -> Unit
     ) {
 
-        val componentActivity =
-            activity as? ComponentActivity ?: return
+        val root = activity.findViewById<ViewGroup>(
+            android.R.id.content
+        ) ?: return
 
         val initial = existing?.copy() ?: CaptionItem(
             text = "",
@@ -91,29 +84,19 @@ object TextTool {
             yRatio = 0.5f
         )
 
-        val dialog = AndroidDialog(activity)
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(AndroidColor.BLACK)
+            elevation = 1000f
+        }
 
         val composeView = ComposeView(activity).apply {
 
-            ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-
             setViewCompositionStrategy(
-                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-            )
-
-            ViewTreeLifecycleOwner.set(
-                this,
-                componentActivity as LifecycleOwner
-            )
-
-            ViewTreeSavedStateRegistryOwner.set(
-                this,
-                componentActivity as SavedStateRegistryOwner
-            )
-
-            ViewTreeViewModelStoreOwner.set(
-                this,
-                componentActivity as ViewModelStoreOwner
+                ViewCompositionStrategy.DisposeOnDetachedFromWindow
             )
 
             setContent {
@@ -130,7 +113,7 @@ object TextTool {
                         activity = activity,
                         initial = initial,
                         onCancel = {
-                            dialog.dismiss()
+                            root.removeView(overlay)
                         },
                         onApply = { result ->
 
@@ -138,31 +121,22 @@ object TextTool {
 
                             onApply(result)
 
-                            dialog.dismiss()
+                            root.removeView(overlay)
                         }
                     )
                 }
             }
         }
 
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(composeView)
-        dialog.setCancelable(true)
-
-        dialog.show()
-
-        dialog.window?.apply {
-            setBackgroundDrawableResource(android.R.color.transparent)
-
-            setLayout(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT
+        overlay.addView(
+            composeView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
+        )
 
-            setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
-        }
+        root.addView(overlay)
     }
 }
 
@@ -193,15 +167,15 @@ private fun TextEditorScreen(
     }
 
     var bold by remember {
-        mutableStateOf(initial.isBold)
+        mutableStateOf(initial.bold)
     }
 
     var italic by remember {
-        mutableStateOf(initial.isItalic)
+        mutableStateOf(initial.italic)
     }
 
     var outlineEnabled by remember {
-        mutableStateOf(initial.hasOutline)
+        mutableStateOf(initial.outlineEnabled)
     }
 
     var outlineWidth by remember {
@@ -389,9 +363,9 @@ private fun TextEditorScreen(
                                     color = fillColor,
                                     fontFamily = fontFamily,
                                     fontSizeSp = fontSize,
-                                    isBold = bold,
-                                    isItalic = italic,
-                                    hasOutline = outlineEnabled,
+                                    bold = bold,
+                                    italic = italic,
+                                    outlineEnabled = outlineEnabled,
                                     outlineColor = outlineColor,
                                     outlineWidth = outlineWidth
                                 )
