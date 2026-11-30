@@ -2,7 +2,7 @@ package com.memelab.editor
 
 import android.graphics.Bitmap
 
-internal sealed interface CanvasElement {
+sealed interface CanvasElement {
     var visible: Boolean
     var opacity: Float
     fun cloneItem(): CanvasElement
@@ -36,7 +36,7 @@ internal data class PaintLayer(
     )
 }
 
-internal data class CaptionItem(
+data class CaptionItem(
     var text: String,
     var color: Int,
     var xRatio: Float,
