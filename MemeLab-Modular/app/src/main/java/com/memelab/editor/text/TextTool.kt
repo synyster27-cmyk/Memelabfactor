@@ -1,10 +1,13 @@
 package com.memelab.editor.text
 
 import android.app.Activity
-import android.content.Intent
+import android.app.Dialog as AndroidDialog
+import android.content.Context
 import android.graphics.Color as AndroidColor
-import android.graphics.Typeface
 import android.net.Uri
+import android.view.Window
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -19,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -35,8 +38,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.ViewTreeLifecycleOwner
+import androidx.lifecycle.ViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.ViewTreeSavedStateRegistryOwner
 import com.memelab.editor.CaptionItem
 import java.io.File
 
@@ -72,6 +81,9 @@ object TextTool {
         onApply: (CaptionItem) -> Unit
     ) {
 
+        val componentActivity =
+            activity as? ComponentActivity ?: return
+
         val initial = existing?.copy() ?: CaptionItem(
             text = "",
             color = defaultColor,
@@ -79,33 +91,77 @@ object TextTool {
             yRatio = 0.5f
         )
 
-        androidx.compose.ui.platform.ComposeView(activity).also { }
+        val dialog = AndroidDialog(activity)
 
-        val dialogTheme = darkColorScheme(
-            primary = Color(ACCENT),
-            background = Color(BG),
-            surface = Color(CARD_BG)
-        )
+        val composeView = ComposeView(activity).apply {
 
-        Dialog(
-            onDismissRequest = {},
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false
+            ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
             )
-        ) {
 
-            MaterialTheme(colorScheme = dialogTheme) {
+            ViewTreeLifecycleOwner.set(
+                this,
+                componentActivity as LifecycleOwner
+            )
 
-                TextEditorScreen(
-                    activity = activity,
-                    initial = initial,
-                    onCancel = {},
-                    onApply = { result ->
-                        onFillColorChanged?.invoke(result.color)
-                        onApply(result)
-                    }
+            ViewTreeSavedStateRegistryOwner.set(
+                this,
+                componentActivity as SavedStateRegistryOwner
+            )
+
+            ViewTreeViewModelStoreOwner.set(
+                this,
+                componentActivity as ViewModelStoreOwner
+            )
+
+            setContent {
+
+                val dialogTheme = darkColorScheme(
+                    primary = Color(ACCENT),
+                    background = Color(BG),
+                    surface = Color(CARD_BG)
                 )
+
+                MaterialTheme(colorScheme = dialogTheme) {
+
+                    TextEditorScreen(
+                        activity = activity,
+                        initial = initial,
+                        onCancel = {
+                            dialog.dismiss()
+                        },
+                        onApply = { result ->
+
+                            onFillColorChanged?.invoke(result.color)
+
+                            onApply(result)
+
+                            dialog.dismiss()
+                        }
+                    )
+                }
             }
+        }
+
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(composeView)
+        dialog.setCancelable(true)
+
+        dialog.show()
+
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+
+            setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
         }
     }
 }
@@ -131,23 +187,27 @@ private fun TextEditorScreen(
     }
 
     var fontSize by remember {
-        mutableFloatStateOf(initial.fontSizeSp.coerceIn(12f, 72f))
+        mutableFloatStateOf(
+            initial.fontSizeSp.coerceIn(12f, 72f)
+        )
     }
 
     var bold by remember {
-        mutableStateOf(initial.bold)
+        mutableStateOf(initial.isBold)
     }
 
     var italic by remember {
-        mutableStateOf(initial.italic)
+        mutableStateOf(initial.isItalic)
     }
 
     var outlineEnabled by remember {
-        mutableStateOf(initial.outlineEnabled)
+        mutableStateOf(initial.hasOutline)
     }
 
     var outlineWidth by remember {
-        mutableFloatStateOf(initial.outlineWidth.coerceIn(0.02f, 0.35f))
+        mutableFloatStateOf(
+            initial.outlineWidth.coerceIn(0.02f, 0.35f)
+        )
     }
 
     var fontFamily by remember {
@@ -168,14 +228,17 @@ private fun TextEditorScreen(
 
     val importedFonts = remember {
         mutableStateListOf<FontChoice>().apply {
+
             val directory = File(activity.filesDir, "fonts")
             directory.mkdirs()
 
             directory.listFiles()?.forEach { file ->
+
                 if (
                     file.extension.lowercase() in
                     listOf("ttf", "otf")
                 ) {
+
                     add(
                         FontChoice(
                             file.nameWithoutExtension,
@@ -210,12 +273,16 @@ private fun TextEditorScreen(
                 )
 
                 activity.contentResolver.openInputStream(uri)?.use { input ->
+
                     destination.outputStream().use { output ->
                         input.copyTo(output)
                     }
                 }
 
-                if (destination.exists() && destination.length() > 0) {
+                if (
+                    destination.exists() &&
+                    destination.length() > 0
+                ) {
 
                     val choice = FontChoice(
                         destination.nameWithoutExtension,
@@ -224,7 +291,9 @@ private fun TextEditorScreen(
                     )
 
                     importedFonts.add(choice)
+
                     fontFamily = choice.family
+
                     selectedTab = "My Fonts"
                 }
 
@@ -233,18 +302,17 @@ private fun TextEditorScreen(
         }
     }
 
-    val presets = presetChoices
-
     val displayedFonts = when (selectedTab) {
+
         "Favorites" -> listOf(
-            presets[0],
-            presets[1],
-            presets[4]
+            presetChoices[0],
+            presetChoices[1],
+            presetChoices[4]
         )
 
         "My Fonts" -> importedFonts.toList()
 
-        else -> presets
+        else -> presetChoices
     }
 
     val colors = listOf(
@@ -262,21 +330,14 @@ private fun TextEditorScreen(
         AndroidColor.GRAY
     )
 
-    val currentColor = if (activeColor) {
-        fillColor
-    } else {
-        outlineColor
-    }
-
     fun updateCurrentColor(value: Int) {
+
         if (activeColor) {
             fillColor = value
         } else {
             outlineColor = value
         }
     }
-
-    val fontChoices = displayedFonts
 
     Column(
         modifier = Modifier
@@ -299,7 +360,9 @@ private fun TextEditorScreen(
                 color = Color.White,
                 fontSize = 34.sp,
                 modifier = Modifier
-                    .clickable { }
+                    .clickable {
+                        onCancel()
+                    }
                     .padding(end = 18.dp)
             )
 
@@ -326,9 +389,9 @@ private fun TextEditorScreen(
                                     color = fillColor,
                                     fontFamily = fontFamily,
                                     fontSizeSp = fontSize,
-                                    bold = bold,
-                                    italic = italic,
-                                    outlineEnabled = outlineEnabled,
+                                    isBold = bold,
+                                    isItalic = italic,
+                                    hasOutline = outlineEnabled,
                                     outlineColor = outlineColor,
                                     outlineWidth = outlineWidth
                                 )
@@ -338,6 +401,7 @@ private fun TextEditorScreen(
             ) {
 
                 Box(contentAlignment = Alignment.Center) {
+
                     Text(
                         "✓",
                         color = Color.White,
@@ -364,12 +428,20 @@ private fun TextEditorScreen(
 
                 if (outlineEnabled) {
 
-                    androidx.compose.material3.Text(
+                    Text(
                         text = text.ifBlank { "Your text" },
                         style = TextStyle(
                             fontSize = fontSize.sp,
-                            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-                            fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+                            fontWeight = if (bold) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            fontStyle = if (italic) {
+                                FontStyle.Italic
+                            } else {
+                                FontStyle.Normal
+                            },
                             fontFamily = previewFamily,
                             color = Color(outlineColor),
                             drawStyle = Stroke(
@@ -381,29 +453,41 @@ private fun TextEditorScreen(
 
                 BasicTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = {
+                        text = it
+                    },
                     textStyle = TextStyle(
                         color = Color(fillColor),
                         fontSize = fontSize.sp,
-                        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-                        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+                        fontWeight = if (bold) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.Normal
+                        },
+                        fontStyle = if (italic) {
+                            FontStyle.Italic
+                        } else {
+                            FontStyle.Normal
+                        },
                         fontFamily = previewFamily
                     ),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
-                        Color.White
-                    ),
+                    cursorBrush = SolidColor(Color.White),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { innerTextField ->
+
                         Box(
                             contentAlignment = Alignment.Center
                         ) {
+
                             if (text.isEmpty()) {
+
                                 Text(
                                     "Type your text...",
                                     color = Color.Gray,
                                     fontSize = 24.sp
                                 )
                             }
+
                             innerTextField()
                         }
                     }
@@ -417,7 +501,10 @@ private fun TextEditorScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(BG))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(
+                    horizontal = 16.dp,
+                    vertical = 8.dp
+                )
         ) {
 
             Row(
@@ -429,7 +516,9 @@ private fun TextEditorScreen(
                     label = "T",
                     color = fillColor,
                     selected = activeColor,
-                    onClick = { activeColor = true }
+                    onClick = {
+                        activeColor = true
+                    }
                 )
 
                 Spacer(Modifier.width(12.dp))
@@ -439,23 +528,33 @@ private fun TextEditorScreen(
                     color = outlineColor,
                     selected = !activeColor,
                     outlined = true,
-                    onClick = { activeColor = false }
+                    onClick = {
+                        activeColor = false
+                    }
                 )
 
                 Spacer(Modifier.width(18.dp))
 
                 FilterChip(
                     selected = bold,
-                    onClick = { bold = !bold },
-                    label = { Text("B") }
+                    onClick = {
+                        bold = !bold
+                    },
+                    label = {
+                        Text("B")
+                    }
                 )
 
                 Spacer(Modifier.width(6.dp))
 
                 FilterChip(
                     selected = italic,
-                    onClick = { italic = !italic },
-                    label = { Text("I") }
+                    onClick = {
+                        italic = !italic
+                    },
+                    label = {
+                        Text("I")
+                    }
                 )
 
                 Spacer(Modifier.width(6.dp))
@@ -465,7 +564,9 @@ private fun TextEditorScreen(
                     onClick = {
                         outlineEnabled = !outlineEnabled
                     },
-                    label = { Text("Outline") }
+                    label = {
+                        Text("Outline")
+                    }
                 )
             }
 
@@ -508,9 +609,16 @@ private fun TextEditorScreen(
 
             Slider(
                 value = hue,
-                onValueChange = {
-                    hue = it
-                    val hsv = floatArrayOf(it, 1f, 1f)
+                onValueChange = { value ->
+
+                    hue = value
+
+                    val hsv = floatArrayOf(
+                        value,
+                        1f,
+                        1f
+                    )
+
                     updateCurrentColor(
                         AndroidColor.HSVToColor(hsv)
                     )
@@ -531,7 +639,9 @@ private fun TextEditorScreen(
 
                 Slider(
                     value = fontSize,
-                    onValueChange = { fontSize = it },
+                    onValueChange = {
+                        fontSize = it
+                    },
                     valueRange = 12f..72f
                 )
             }
@@ -551,7 +661,9 @@ private fun TextEditorScreen(
 
                     Slider(
                         value = outlineWidth,
-                        onValueChange = { outlineWidth = it },
+                        onValueChange = {
+                            outlineWidth = it
+                        },
                         valueRange = 0.02f..0.35f
                     )
                 }
@@ -611,6 +723,7 @@ private fun TextEditorScreen(
                     color = Color(ACCENT),
                     fontSize = 12.sp,
                     modifier = Modifier.clickable {
+
                         launcher.launch(
                             arrayOf(
                                 "font/ttf",
@@ -631,7 +744,7 @@ private fun TextEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
 
-                items(fontChoices) { choice ->
+                items(displayedFonts) { choice ->
 
                     val selected = fontFamily == choice.family
 
@@ -641,7 +754,11 @@ private fun TextEditorScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(CARD_BG))
                             .border(
-                                width = if (selected) 2.dp else 1.dp,
+                                width = if (selected) {
+                                    2.dp
+                                } else {
+                                    1.dp
+                                },
                                 color = if (selected) {
                                     Color(ACCENT)
                                 } else {
@@ -694,12 +811,18 @@ private fun ColorControlButton(
     Surface(
         modifier = Modifier
             .size(38.dp)
-            .clickable { onClick() },
+            .clickable {
+                onClick()
+            },
         shape = CircleShape,
         color = Color(color),
         border = BorderStroke(
             if (selected) 2.dp else 1.dp,
-            if (selected) Color(ACCENT) else Color.White
+            if (selected) {
+                Color(ACCENT)
+            } else {
+                Color.White
+            }
         )
     ) {
 
@@ -707,7 +830,11 @@ private fun ColorControlButton(
 
             Text(
                 label,
-                color = if (outlined) Color.White else Color.Black,
+                color = if (outlined) {
+                    Color.White
+                } else {
+                    Color.Black
+                },
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -723,7 +850,9 @@ private fun composeFontFamily(family: String): FontFamily {
         val file = File(family)
 
         if (file.exists()) {
+
             FontFamily(Font(file))
+
         } else {
 
             when (family) {
@@ -735,6 +864,7 @@ private fun composeFontFamily(family: String): FontFamily {
         }
 
     } catch (_: Exception) {
+
         FontFamily.SansSerif
     }
 }
