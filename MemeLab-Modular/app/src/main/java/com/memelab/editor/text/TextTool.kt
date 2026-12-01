@@ -2,8 +2,8 @@ package com.memelab.editor.text
 
 import android.app.Activity
 import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
 import android.net.Uri
-import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,14 +53,14 @@ private data class FontChoice(
 )
 
 private val presetChoices = listOf(
-    FontChoice("Impact", "sans-serif-black"),
-    FontChoice("Roboto", "sans-serif"),
+    FontChoice("Black", "sans-serif-black"),
     FontChoice("Condensed", "sans-serif-condensed"),
+    FontChoice("Medium", "sans-serif-medium"),
+    FontChoice("Regular", "sans-serif"),
     FontChoice("Light", "sans-serif-light"),
     FontChoice("Serif", "serif"),
     FontChoice("Mono", "monospace"),
-    FontChoice("Cursive", "cursive"),
-    FontChoice("Default", "sans-serif")
+    FontChoice("Cursive", "cursive")
 )
 
 object TextTool {
@@ -281,7 +281,7 @@ private fun TextEditorScreen(
         "Favorites" -> listOf(
             presetChoices[0],
             presetChoices[1],
-            presetChoices[4]
+            presetChoices[5]
         )
 
         "My Fonts" -> importedFonts.toList()
@@ -317,6 +317,8 @@ private fun TextEditorScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(BG))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
     ) {
 
         // HEADER
@@ -324,35 +326,35 @@ private fun TextEditorScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 16.dp),
+                .height(48.dp)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
 
             Text(
                 text = "‹",
                 color = Color.White,
-                fontSize = 34.sp,
+                fontSize = 32.sp,
                 modifier = Modifier
                     .clickable {
                         onCancel()
                     }
-                    .padding(end = 18.dp)
+                    .padding(end = 16.dp)
             )
 
             Text(
                 text = "Edit Text",
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = Color(ACCENT),
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(38.dp)
                     .clickable {
 
                         if (text.isNotBlank()) {
@@ -379,20 +381,20 @@ private fun TextEditorScreen(
                     Text(
                         "✓",
                         color = Color.White,
-                        fontSize = 22.sp
+                        fontSize = 21.sp
                     )
                 }
             }
         }
 
-        // LIVE TEXT AREA
+        // LIVE PREVIEW
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.9f)
+                .weight(1.2f)
                 .background(Color(CANVAS_BG))
-                .padding(20.dp),
+                .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
 
@@ -458,7 +460,7 @@ private fun TextEditorScreen(
                                 Text(
                                     "Type your text...",
                                     color = Color.Gray,
-                                    fontSize = 24.sp
+                                    fontSize = 22.sp
                                 )
                             }
 
@@ -469,20 +471,22 @@ private fun TextEditorScreen(
             }
         }
 
-        // STYLE CONTROLS
+        // COMPACT STYLE CONTROLS
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(BG))
                 .padding(
-                    horizontal = 16.dp,
-                    vertical = 8.dp
+                    horizontal = 12.dp,
+                    vertical = 4.dp
                 )
         ) {
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
 
@@ -495,7 +499,7 @@ private fun TextEditorScreen(
                     }
                 )
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(8.dp))
 
                 ColorControlButton(
                     label = "T",
@@ -507,7 +511,7 @@ private fun TextEditorScreen(
                     }
                 )
 
-                Spacer(Modifier.width(18.dp))
+                Spacer(Modifier.width(10.dp))
 
                 FilterChip(
                     selected = bold,
@@ -515,11 +519,12 @@ private fun TextEditorScreen(
                         bold = !bold
                     },
                     label = {
-                        Text("B")
-                    }
+                        Text("B", fontSize = 12.sp)
+                    },
+                    modifier = Modifier.height(32.dp)
                 )
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
 
                 FilterChip(
                     selected = italic,
@@ -527,11 +532,12 @@ private fun TextEditorScreen(
                         italic = !italic
                     },
                     label = {
-                        Text("I")
-                    }
+                        Text("I", fontSize = 12.sp)
+                    },
+                    modifier = Modifier.height(32.dp)
                 )
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
 
                 FilterChip(
                     selected = outlineEnabled,
@@ -539,12 +545,13 @@ private fun TextEditorScreen(
                         outlineEnabled = !outlineEnabled
                     },
                     label = {
-                        Text("Outline")
-                    }
+                        Text("Outline", fontSize = 11.sp)
+                    },
+                    modifier = Modifier.height(32.dp)
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
 
             Row(
                 modifier = Modifier
@@ -557,8 +564,8 @@ private fun TextEditorScreen(
 
                     Box(
                         modifier = Modifier
-                            .padding(end = 9.dp)
-                            .size(27.dp)
+                            .padding(end = 8.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
                             .background(Color(color))
                             .border(
@@ -573,42 +580,51 @@ private fun TextEditorScreen(
                 }
             }
 
-            Spacer(Modifier.height(5.dp))
-
-            Text(
-                "Custom color",
-                color = Color.LightGray,
-                fontSize = 11.sp
-            )
-
-            Slider(
-                value = hue,
-                onValueChange = { value ->
-
-                    hue = value
-
-                    val hsv = floatArrayOf(
-                        value,
-                        1f,
-                        1f
-                    )
-
-                    updateCurrentColor(
-                        AndroidColor.HSVToColor(hsv)
-                    )
-                },
-                valueRange = 0f..360f
-            )
-
             Row(
+                modifier = Modifier.height(32.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
 
                 Text(
-                    "Size: ${fontSize.toInt()}",
+                    "Color",
+                    color = Color.LightGray,
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(54.dp)
+                )
+
+                Slider(
+                    value = hue,
+                    onValueChange = { value ->
+
+                        hue = value
+
+                        val hsv = floatArrayOf(
+                            value,
+                            1f,
+                            1f
+                        )
+
+                        updateCurrentColor(
+                            AndroidColor.HSVToColor(hsv)
+                        )
+                    },
+                    valueRange = 0f..360f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier.height(32.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+
+                Text(
+                    "Size ${fontSize.toInt()}",
                     color = Color.White,
-                    fontSize = 12.sp,
-                    modifier = Modifier.width(82.dp)
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(65.dp)
                 )
 
                 Slider(
@@ -616,21 +632,25 @@ private fun TextEditorScreen(
                     onValueChange = {
                         fontSize = it
                     },
-                    valueRange = 12f..72f
+                    valueRange = 12f..72f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
                 )
             }
 
             if (outlineEnabled) {
 
                 Row(
+                    modifier = Modifier.height(32.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
 
                     Text(
-                        "Stroke: ${(outlineWidth * 100).toInt()}%",
+                        "Stroke",
                         color = Color.LightGray,
                         fontSize = 11.sp,
-                        modifier = Modifier.width(82.dp)
+                        modifier = Modifier.width(65.dp)
                     )
 
                     Slider(
@@ -638,26 +658,29 @@ private fun TextEditorScreen(
                         onValueChange = {
                             outlineWidth = it
                         },
-                        valueRange = 0.02f..0.35f
+                        valueRange = 0.02f..0.35f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
                     )
                 }
             }
         }
 
-        // FONT DRAWER
+        // COMPACT FONT DRAWER
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(0.75f)
                 .background(Color(BG))
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 10.dp)
         ) {
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(38.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
 
@@ -676,14 +699,14 @@ private fun TextEditorScreen(
                         } else {
                             Color.LightGray
                         },
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (selected) {
                             FontWeight.Bold
                         } else {
                             FontWeight.Normal
                         },
                         modifier = Modifier
-                            .padding(end = 16.dp)
+                            .padding(end = 13.dp)
                             .clickable {
                                 selectedTab = tab
                             }
@@ -695,7 +718,7 @@ private fun TextEditorScreen(
                 Text(
                     "+ Import",
                     color = Color(ACCENT),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.clickable {
 
                         launcher.launch(
@@ -713,9 +736,9 @@ private fun TextEditorScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
 
                 items(displayedFonts) { choice ->
@@ -724,26 +747,22 @@ private fun TextEditorScreen(
 
                     Column(
                         modifier = Modifier
-                            .height(76.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .height(62.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(Color(CARD_BG))
                             .border(
-                                width = if (selected) {
-                                    2.dp
-                                } else {
-                                    1.dp
-                                },
+                                width = if (selected) 2.dp else 1.dp,
                                 color = if (selected) {
                                     Color(ACCENT)
                                 } else {
                                     Color.DarkGray
                                 },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(9.dp)
                             )
                             .clickable {
                                 fontFamily = choice.family
                             }
-                            .padding(6.dp),
+                            .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -751,12 +770,8 @@ private fun TextEditorScreen(
                         Text(
                             "ABC",
                             color = Color.White,
-                            fontSize = 23.sp,
-                            fontWeight = if (bold) {
-                                FontWeight.Bold
-                            } else {
-                                FontWeight.Normal
-                            },
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = composeFontFamily(choice.family)
                         )
 
@@ -784,7 +799,7 @@ private fun ColorControlButton(
 
     Surface(
         modifier = Modifier
-            .size(38.dp)
+            .size(34.dp)
             .clickable {
                 onClick()
             },
@@ -809,7 +824,7 @@ private fun ColorControlButton(
                 } else {
                     Color.Black
                 },
-                fontSize = 19.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -829,12 +844,12 @@ private fun composeFontFamily(family: String): FontFamily {
 
         } else {
 
-            when (family) {
-                "serif" -> FontFamily.Serif
-                "monospace" -> FontFamily.Monospace
-                "cursive" -> FontFamily.Cursive
-                else -> FontFamily.SansSerif
-            }
+            FontFamily(
+                Typeface.create(
+                    family,
+                    Typeface.NORMAL
+                )
+            )
         }
 
     } catch (_: Exception) {
