@@ -37,6 +37,9 @@ class MemeCanvasView(context: Context) : View(context) {
     private var brushSize = 18f
     private var strokeSmoothing = 0.55f
 
+    private var eraserOpacity = 100
+    private var eraserHardness = 100
+
     var activeLayerIndex: Int? = null
         private set
 
@@ -45,6 +48,8 @@ class MemeCanvasView(context: Context) : View(context) {
 
     private var activeStrokeTargetIndex: Int? = null
     private var activeStrokeIsImage = false
+    private var activeStrokeIsCaption = false
+
     private var strokeBuffer: Bitmap? = null
     private var strokeBufferCanvas: Canvas? = null
     private var strokeAlpha = 255
@@ -101,20 +106,28 @@ class MemeCanvasView(context: Context) : View(context) {
     private fun createBlankCanvasBitmap(): Bitmap {
         val w = maxOf(width, 720)
         val h = maxOf(height, 720)
-        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+
+        return Bitmap.createBitmap(
+            w,
+            h,
+            Bitmap.Config.ARGB_8888
+        ).apply {
             setHasAlpha(true)
         }
     }
 
     fun addBlankPaintLayer() {
         saveState()
+
         val paintCount = elements.count { it is PaintLayer } + 1
+
         elements.add(
             PaintLayer(
                 bitmap = createBlankCanvasBitmap(),
                 label = "Layer $paintCount"
             )
         )
+
         activeLayerIndex = elements.lastIndex
         onLayersChanged?.invoke()
         invalidate()
@@ -130,8 +143,10 @@ class MemeCanvasView(context: Context) : View(context) {
 
     fun toggleLayerVisibility(index: Int) {
         val item = elements.getOrNull(index) ?: return
+
         saveState()
         item.visible = !item.visible
+
         onLayersChanged?.invoke()
         invalidate()
     }
@@ -139,7 +154,9 @@ class MemeCanvasView(context: Context) : View(context) {
     fun setActiveLayerOpacity(opacity: Float) {
         val idx = activeLayerIndex ?: return
         val item = elements.getOrNull(idx) ?: return
+
         item.opacity = opacity.coerceIn(0f, 1f)
+
         onLayersChanged?.invoke()
         invalidate()
     }
@@ -149,10 +166,13 @@ class MemeCanvasView(context: Context) : View(context) {
 
     fun deleteActiveLayer() {
         val idx = activeLayerIndex ?: return
+
         if (idx in elements.indices) {
             saveState()
             elements.removeAt(idx)
+
             activeLayerIndex = elements.indices.lastOrNull()
+
             onLayersChanged?.invoke()
             invalidate()
         }
@@ -166,15 +186,17 @@ class MemeCanvasView(context: Context) : View(context) {
         val baseTitles = elements.map { item ->
             when (item) {
                 is ImageLayer -> {
-                    photoCounter += 1
+                    photoCounter++
                     "Photo $photoCounter"
                 }
+
                 is PaintLayer -> {
-                    paintCounter += 1
+                    paintCounter++
                     item.label.ifBlank { "Draw $paintCounter" }
                 }
+
                 is CaptionItem -> {
-                    textCounter += 1
+                    textCounter++
                     "Text $textCounter"
                 }
             }
@@ -184,32 +206,57 @@ class MemeCanvasView(context: Context) : View(context) {
             val item = elements[idx]
 
             val thumb = when (item) {
-                is ImageLayer ->
-                    Bitmap.createScaledBitmap(item.bitmap, 64, 64, true)
+                is ImageLayer -> {
+                    Bitmap.createScaledBitmap(
+                        item.bitmap,
+                        64,
+                        64,
+                        true
+                    )
+                }
 
                 is PaintLayer -> {
-                    val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                    val b = Bitmap.createBitmap(
+                        64,
+                        64,
+                        Bitmap.Config.ARGB_8888
+                    )
+
                     val c = Canvas(b)
                     c.drawColor(Color.WHITE)
+
                     c.drawBitmap(
                         item.bitmap,
-                        Rect(0, 0, item.bitmap.width, item.bitmap.height),
+                        Rect(
+                            0,
+                            0,
+                            item.bitmap.width,
+                            item.bitmap.height
+                        ),
                         RectF(0f, 0f, 64f, 64f),
                         imageDrawPaint
                     )
+
                     b
                 }
 
                 is CaptionItem -> {
-                    val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                    val b = Bitmap.createBitmap(
+                        64,
+                        64,
+                        Bitmap.Config.ARGB_8888
+                    )
+
                     val c = Canvas(b)
                     c.drawColor(Color.parseColor("#2A2F40"))
+
                     val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = item.color
                         textSize = 24f
                         textAlign = Paint.Align.CENTER
                         typeface = Typeface.DEFAULT_BOLD
                     }
+
                     c.drawText("T", 32f, 40f, tp)
                     b
                 }
@@ -227,9 +274,11 @@ class MemeCanvasView(context: Context) : View(context) {
 
     fun setTool(value: EditorTool) {
         tool = value
+
         if (value != EditorTool.EYEDROPPER) {
             isSamplingColor = false
         }
+
         invalidate()
     }
 
@@ -249,6 +298,18 @@ class MemeCanvasView(context: Context) : View(context) {
         strokeSmoothing = value.coerceIn(0f, 0.9f)
     }
 
+    fun setEraserOpacity(value: Int) {
+        eraserOpacity = value.coerceIn(1, 100)
+    }
+
+    fun setEraserHardness(value: Int) {
+        eraserHardness = value.coerceIn(0, 100)
+    }
+
+    fun getEraserOpacity(): Int = eraserOpacity
+
+    fun getEraserHardness(): Int = eraserHardness
+
     private fun snapshot(): List<CanvasElement> =
         elements.map { it.cloneItem() }
 
@@ -257,24 +318,32 @@ class MemeCanvasView(context: Context) : View(context) {
     }
 
     private fun syncActiveAfterHistory() {
-        if (activeLayerIndex == null || activeLayerIndex !in elements.indices) {
+        if (
+            activeLayerIndex == null ||
+            activeLayerIndex !in elements.indices
+        ) {
             activeLayerIndex = elements.indices.lastOrNull()
         }
+
         onLayersChanged?.invoke()
     }
 
     fun undo() {
         val previous = history.undo(snapshot()) ?: return
+
         elements.clear()
         elements.addAll(previous)
+
         syncActiveAfterHistory()
         invalidate()
     }
 
     fun redo() {
         val next = history.redo(snapshot()) ?: return
+
         elements.clear()
         elements.addAll(next)
+
         syncActiveAfterHistory()
         invalidate()
     }
@@ -283,7 +352,11 @@ class MemeCanvasView(context: Context) : View(context) {
         saveState()
 
         val maxSide = 1280
-        val scale = min(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
+
+        val scale = min(
+            1f,
+            maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
+        )
 
         val scaled = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -296,11 +369,17 @@ class MemeCanvasView(context: Context) : View(context) {
             bitmap
         }
 
-        val mutableMain = scaled.copy(Bitmap.Config.ARGB_8888, true).apply {
+        val mutableMain = scaled.copy(
+            Bitmap.Config.ARGB_8888,
+            true
+        ).apply {
             setHasAlpha(true)
         }
 
-        val mutableBackup = scaled.copy(Bitmap.Config.ARGB_8888, true).apply {
+        val mutableBackup = scaled.copy(
+            Bitmap.Config.ARGB_8888,
+            true
+        ).apply {
             setHasAlpha(true)
         }
 
@@ -319,6 +398,7 @@ class MemeCanvasView(context: Context) : View(context) {
         )
 
         activeLayerIndex = elements.lastIndex
+
         onLayersChanged?.invoke()
         invalidate()
     }
@@ -349,31 +429,55 @@ class MemeCanvasView(context: Context) : View(context) {
         )
 
         activeLayerIndex = elements.lastIndex
+
         onLayersChanged?.invoke()
         invalidate()
     }
 
-    // New: add a complete caption from TextTool.
     fun addCaptionItem(caption: CaptionItem) {
         saveState()
-        elements.add(caption.copy())
+
+        elements.add(
+            caption.copy(
+                eraserMask = caption.eraserMask?.copy(
+                    Bitmap.Config.ARGB_8888,
+                    true
+                )
+            )
+        )
+
         activeLayerIndex = elements.lastIndex
+
         onLayersChanged?.invoke()
         invalidate()
     }
 
-    // New: safely retrieve a caption for editing.
     fun getCaptionAt(index: Int): CaptionItem? {
-        return (elements.getOrNull(index) as? CaptionItem)?.copy()
+        val caption = elements.getOrNull(index) as? CaptionItem
+            ?: return null
+
+        return caption.copy(
+            eraserMask = caption.eraserMask?.copy(
+                Bitmap.Config.ARGB_8888,
+                true
+            )
+        )
     }
 
-    // New: replace a caption with the edited version.
     fun updateCaptionItemAt(index: Int, caption: CaptionItem) {
         if (elements.getOrNull(index) !is CaptionItem) return
 
         saveState()
-        elements[index] = caption.copy()
+
+        elements[index] = caption.copy(
+            eraserMask = caption.eraserMask?.copy(
+                Bitmap.Config.ARGB_8888,
+                true
+            )
+        )
+
         activeLayerIndex = index
+
         onLayersChanged?.invoke()
         invalidate()
     }
@@ -387,6 +491,7 @@ class MemeCanvasView(context: Context) : View(context) {
         val item = elements.getOrNull(index) as? CaptionItem ?: return
 
         saveState()
+
         item.text = newText
         item.color = newColor
         item.scale = newScale.coerceIn(0.5f, 2.0f)
@@ -398,6 +503,7 @@ class MemeCanvasView(context: Context) : View(context) {
         if (index in elements.indices) {
             saveState()
             elements.removeAt(index)
+
             syncActiveAfterHistory()
             invalidate()
         }
@@ -405,15 +511,22 @@ class MemeCanvasView(context: Context) : View(context) {
 
     fun clearArtwork() {
         saveState()
+
         elements.clear()
         activeLayerIndex = null
+
         onLayersChanged?.invoke()
         invalidate()
     }
 
     private fun imageMetrics(layer: ImageLayer): ImageMetrics {
         val img = layer.bitmap
-        val baseScale = min(width.toFloat() / img.width, height.toFloat() / img.height)
+
+        val baseScale = min(
+            width.toFloat() / img.width,
+            height.toFloat() / img.height
+        )
+
         val totalScale = baseScale * layer.userScale
         val cx = width * layer.xRatio
         val cy = height * layer.yRatio
@@ -443,18 +556,29 @@ class MemeCanvasView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return null
 
         val m = imageMetrics(layer)
+
+        if (m.totalScale <= 0f) return null
+
         val dx = vx - m.cx
         val dy = vy - m.cy
 
-        val rad = Math.toRadians((-layer.rotationDeg).toDouble())
+        val rad = Math.toRadians(
+            (-layer.rotationDeg).toDouble()
+        )
+
         val cosA = cos(rad).toFloat()
         val sinA = sin(rad).toFloat()
 
         val unrotX = dx * cosA - dy * sinA
         val unrotY = dx * sinA + dy * cosA
 
-        val bx = (unrotX / m.totalScale) + (layer.bitmap.width * 0.5f)
-        val by = (unrotY / m.totalScale) + (layer.bitmap.height * 0.5f)
+        val bx =
+            (unrotX / m.totalScale) +
+                (layer.bitmap.width * 0.5f)
+
+        val by =
+            (unrotY / m.totalScale) +
+                (layer.bitmap.height * 0.5f)
 
         return floatArrayOf(bx, by)
     }
@@ -470,14 +594,31 @@ class MemeCanvasView(context: Context) : View(context) {
             pt[1] in 0f..layer.bitmap.height.toFloat()
     }
 
+    private fun captionStrokePoint(
+        caption: CaptionItem,
+        x: Float,
+        y: Float
+    ): FloatArray {
+        return TextRenderer.localPoint(
+            caption,
+            width,
+            height,
+            x,
+            y,
+            paint
+        )
+    }
+
     private fun beginStrokeSession(
         targetIdx: Int,
         isImage: Boolean,
         startX: Float,
-        startY: Float
+        startY: Float,
+        isCaption: Boolean = false
     ) {
         activeStrokeTargetIndex = targetIdx
         activeStrokeIsImage = isImage
+        activeStrokeIsCaption = isCaption
 
         val targetW: Int
         val targetH: Int
@@ -485,30 +626,78 @@ class MemeCanvasView(context: Context) : View(context) {
         val mappedStartY: Float
         val scaleToTarget: Float
 
-        if (isImage) {
-            val imgLayer = elements[targetIdx] as ImageLayer
-            targetW = imgLayer.bitmap.width
-            targetH = imgLayer.bitmap.height
+        when {
+            isCaption -> {
+                val caption =
+                    elements.getOrNull(targetIdx) as? CaptionItem
+                        ?: return
 
-            val pt = viewToBitmapPoint(imgLayer, startX, startY)
-            mappedStartX = pt?.get(0) ?: (targetW * 0.5f)
-            mappedStartY = pt?.get(1) ?: (targetH * 0.5f)
+                targetW = 512
+                targetH = 512
 
-            val m = imageMetrics(imgLayer)
-            scaleToTarget = (1f / m.totalScale).coerceAtLeast(0.1f)
-        } else {
-            val pLayer = elements[targetIdx] as PaintLayer
-            targetW = pLayer.bitmap.width
-            targetH = pLayer.bitmap.height
+                val pt = captionStrokePoint(
+                    caption,
+                    startX,
+                    startY
+                )
 
-            val vw = maxOf(width, 1).toFloat()
-            val vh = maxOf(height, 1).toFloat()
+                mappedStartX = pt[0]
+                mappedStartY = pt[1]
 
-            mappedStartX = (startX / vw) * targetW
-            mappedStartY = (startY / vh) * targetH
+                val bounds = captionBounds(caption)
 
-            scaleToTarget =
-                (targetW.toFloat() / maxOf(width, 1).toFloat()).coerceAtLeast(0.1f)
+                scaleToTarget = (
+                    512f / maxOf(
+                        bounds.width(),
+                        bounds.height(),
+                        1f
+                    )
+                )
+            }
+
+            isImage -> {
+                val imgLayer =
+                    elements[targetIdx] as ImageLayer
+
+                targetW = imgLayer.bitmap.width
+                targetH = imgLayer.bitmap.height
+
+                val pt = viewToBitmapPoint(
+                    imgLayer,
+                    startX,
+                    startY
+                )
+
+                mappedStartX =
+                    pt?.get(0) ?: targetW * 0.5f
+
+                mappedStartY =
+                    pt?.get(1) ?: targetH * 0.5f
+
+                val m = imageMetrics(imgLayer)
+
+                scaleToTarget =
+                    (1f / m.totalScale).coerceAtLeast(0.1f)
+            }
+
+            else -> {
+                val pLayer =
+                    elements[targetIdx] as PaintLayer
+
+                targetW = pLayer.bitmap.width
+                targetH = pLayer.bitmap.height
+
+                val vw = maxOf(width, 1).toFloat()
+                val vh = maxOf(height, 1).toFloat()
+
+                mappedStartX = startX / vw * targetW
+                mappedStartY = startY / vh * targetH
+
+                scaleToTarget = (
+                    targetW.toFloat() /
+                        maxOf(width, 1).toFloat()
+                    ).coerceAtLeast(0.1f)
+            }
         }
 
         val buf = Bitmap.createBitmap(
@@ -522,14 +711,18 @@ class MemeCanvasView(context: Context) : View(context) {
         strokeBuffer = buf
         strokeBufferCanvas = Canvas(buf)
 
-        val baseStrokeWidth = (brushSize * scaleToTarget).coerceAtLeast(1.5f)
+        val baseStrokeWidth = (
+            brushSize * scaleToTarget
+            ).coerceAtLeast(1.5f)
 
         val appearance = BrushTool.configure(
             paint = strokePaint,
             style = brushStyle,
             color = color,
             baseWidth = baseStrokeWidth,
-            eraser = tool == EditorTool.ERASER
+            eraser = tool == EditorTool.ERASER,
+            eraserOpacity = eraserOpacity,
+            eraserHardness = eraserHardness
         )
 
         strokeAlpha = appearance.alpha
@@ -537,41 +730,87 @@ class MemeCanvasView(context: Context) : View(context) {
 
         smoothedX = mappedStartX
         smoothedY = mappedStartY
+
         prevMidX = mappedStartX
         prevMidY = mappedStartY
 
         strokePath = Path().apply {
             moveTo(mappedStartX, mappedStartY)
-            lineTo(mappedStartX + 0.01f, mappedStartY + 0.01f)
+            lineTo(
+                mappedStartX + 0.01f,
+                mappedStartY + 0.01f
+            )
         }
 
-        strokeBufferCanvas?.drawPath(strokePath, strokePaint)
+        strokeBufferCanvas?.drawPath(
+            strokePath,
+            strokePaint
+        )
+
         strokePath.reset()
         strokePath.moveTo(mappedStartX, mappedStartY)
     }
 
-    private fun appendStrokePoint(rawVx: Float, rawVy: Float) {
+    private fun mapStrokePoint(
+        idx: Int,
+        rawVx: Float,
+        rawVy: Float
+    ): FloatArray? {
+        return when {
+            activeStrokeIsCaption -> {
+                val caption =
+                    elements.getOrNull(idx) as? CaptionItem
+                        ?: return null
+
+                captionStrokePoint(caption, rawVx, rawVy)
+            }
+
+            activeStrokeIsImage -> {
+                val imgLayer =
+                    elements.getOrNull(idx) as? ImageLayer
+                        ?: return null
+
+                viewToBitmapPoint(
+                    imgLayer,
+                    rawVx,
+                    rawVy
+                )
+            }
+
+            else -> {
+                val pLayer =
+                    elements.getOrNull(idx) as? PaintLayer
+                        ?: return null
+
+                val vw = maxOf(width, 1).toFloat()
+                val vh = maxOf(height, 1).toFloat()
+
+                floatArrayOf(
+                    rawVx / vw * pLayer.bitmap.width,
+                    rawVy / vh * pLayer.bitmap.height
+                )
+            }
+        }
+    }
+
+    private fun appendStrokePoint(
+        rawVx: Float,
+        rawVy: Float
+    ) {
         val idx = activeStrokeTargetIndex ?: return
         val bufCanvas = strokeBufferCanvas ?: return
 
-        val tx: Float
-        val ty: Float
+        val pt = mapStrokePoint(
+            idx,
+            rawVx,
+            rawVy
+        ) ?: return
 
-        if (activeStrokeIsImage) {
-            val imgLayer = elements.getOrNull(idx) as? ImageLayer ?: return
-            val pt = viewToBitmapPoint(imgLayer, rawVx, rawVy) ?: return
-            tx = pt[0]
-            ty = pt[1]
-        } else {
-            val pLayer = elements.getOrNull(idx) as? PaintLayer ?: return
-            val vw = maxOf(width, 1).toFloat()
-            val vh = maxOf(height, 1).toFloat()
+        val tx = pt[0]
+        val ty = pt[1]
 
-            tx = (rawVx / vw) * pLayer.bitmap.width
-            ty = (rawVy / vh) * pLayer.bitmap.height
-        }
-
-        val alphaFollow = (1f - strokeSmoothing).coerceIn(0.1f, 1.0f)
+        val alphaFollow =
+            (1f - strokeSmoothing).coerceIn(0.1f, 1f)
 
         smoothedX += (tx - smoothedX) * alphaFollow
         smoothedY += (ty - smoothedY) * alphaFollow
@@ -579,8 +818,17 @@ class MemeCanvasView(context: Context) : View(context) {
         val midX = (prevMidX + smoothedX) * 0.5f
         val midY = (prevMidY + smoothedY) * 0.5f
 
-        strokePath.quadTo(prevMidX, prevMidY, midX, midY)
-        bufCanvas.drawPath(strokePath, strokePaint)
+        strokePath.quadTo(
+            prevMidX,
+            prevMidY,
+            midX,
+            midY
+        )
+
+        bufCanvas.drawPath(
+            strokePath,
+            strokePaint
+        )
 
         strokePath.reset()
         strokePath.moveTo(midX, midY)
@@ -589,57 +837,121 @@ class MemeCanvasView(context: Context) : View(context) {
         prevMidY = midY
     }
 
-    private fun finishStrokeSession(commitToLayer: Boolean) {
+    private fun finishStrokeSession(
+        commitToLayer: Boolean
+    ) {
         val idx = activeStrokeTargetIndex
         val buf = strokeBuffer
 
         if (commitToLayer && idx != null && buf != null) {
-            if (activeStrokeIsImage) {
-                val imgLayer = elements.getOrNull(idx) as? ImageLayer
 
-                if (imgLayer != null) {
-                    val targetCanvas = Canvas(imgLayer.bitmap)
+            when {
+                activeStrokeIsCaption -> {
+                    val caption =
+                        elements.getOrNull(idx) as? CaptionItem
 
-                    if (tool == EditorTool.ERASER) {
-                        strokeCommitPaint.xfermode =
-                            PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                        strokeCommitPaint.alpha = 255
-                    } else {
+                    if (caption != null) {
+                        if (caption.eraserMask == null) {
+                            caption.eraserMask =
+                                Bitmap.createBitmap(
+                                    512,
+                                    512,
+                                    Bitmap.Config.ARGB_8888
+                                ).apply {
+                                    setHasAlpha(true)
+                                }
+                        }
+
+                        val maskCanvas =
+                            Canvas(caption.eraserMask!!)
+
                         strokeCommitPaint.xfermode = null
-                        strokeCommitPaint.alpha = strokeAlpha
-                    }
+                        strokeCommitPaint.alpha = 255
 
-                    targetCanvas.drawBitmap(buf, 0f, 0f, strokeCommitPaint)
-                    strokeCommitPaint.xfermode = null
-                    strokeCommitPaint.alpha = 255
+                        maskCanvas.drawBitmap(
+                            buf,
+                            0f,
+                            0f,
+                            strokeCommitPaint
+                        )
+                    }
                 }
-            } else {
-                val pLayer = elements.getOrNull(idx) as? PaintLayer
 
-                if (pLayer != null) {
-                    val targetCanvas = Canvas(pLayer.bitmap)
+                activeStrokeIsImage -> {
+                    val imgLayer =
+                        elements.getOrNull(idx) as? ImageLayer
 
-                    if (tool == EditorTool.ERASER) {
-                        strokeCommitPaint.xfermode =
-                            PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                        strokeCommitPaint.alpha = 255
-                    } else {
+                    if (imgLayer != null) {
+                        val targetCanvas =
+                            Canvas(imgLayer.bitmap)
+
+                        if (tool == EditorTool.ERASER) {
+                            strokeCommitPaint.xfermode =
+                                PorterDuffXfermode(
+                                    PorterDuff.Mode.DST_OUT
+                                )
+
+                            strokeCommitPaint.alpha = 255
+                        } else {
+                            strokeCommitPaint.xfermode = null
+                            strokeCommitPaint.alpha = strokeAlpha
+                        }
+
+                        targetCanvas.drawBitmap(
+                            buf,
+                            0f,
+                            0f,
+                            strokeCommitPaint
+                        )
+
                         strokeCommitPaint.xfermode = null
-                        strokeCommitPaint.alpha = strokeAlpha
+                        strokeCommitPaint.alpha = 255
                     }
+                }
 
-                    targetCanvas.drawBitmap(buf, 0f, 0f, strokeCommitPaint)
-                    strokeCommitPaint.xfermode = null
-                    strokeCommitPaint.alpha = 255
+                else -> {
+                    val pLayer =
+                        elements.getOrNull(idx) as? PaintLayer
+
+                    if (pLayer != null) {
+                        val targetCanvas =
+                            Canvas(pLayer.bitmap)
+
+                        if (tool == EditorTool.ERASER) {
+                            strokeCommitPaint.xfermode =
+                                PorterDuffXfermode(
+                                    PorterDuff.Mode.DST_OUT
+                                )
+
+                            strokeCommitPaint.alpha = 255
+                        } else {
+                            strokeCommitPaint.xfermode = null
+                            strokeCommitPaint.alpha = strokeAlpha
+                        }
+
+                        targetCanvas.drawBitmap(
+                            buf,
+                            0f,
+                            0f,
+                            strokeCommitPaint
+                        )
+
+                        strokeCommitPaint.xfermode = null
+                        strokeCommitPaint.alpha = 255
+                    }
                 }
             }
         }
 
         buf?.recycle()
+
         strokeBuffer = null
         strokeBufferCanvas = null
+
         activeStrokeTargetIndex = null
         activeStrokeIsImage = false
+        activeStrokeIsCaption = false
+
         strokePath.reset()
     }
 
@@ -653,38 +965,61 @@ class MemeCanvasView(context: Context) : View(context) {
             if (!item.visible) return@forEachIndexed
 
             val isLiveStrokeTarget =
-                strokeBuffer != null && idx == activeStrokeTargetIndex
+                strokeBuffer != null &&
+                    idx == activeStrokeTargetIndex
 
             when (item) {
                 is ImageLayer -> {
                     drawImageLayer(
-                        canvas = canvas,
-                        layer = item,
-                        liveStrokeBitmap =
-                            if (isLiveStrokeTarget && activeStrokeIsImage)
-                                strokeBuffer else null
+                        canvas,
+                        item,
+                        if (
+                            isLiveStrokeTarget &&
+                            activeStrokeIsImage
+                        ) strokeBuffer else null
                     )
 
-                    if (includeSelectionGuides && idx == activeLayerIndex) {
-                        drawImageSelectionOutline(canvas, item)
+                    if (
+                        includeSelectionGuides &&
+                        idx == activeLayerIndex
+                    ) {
+                        drawImageSelectionOutline(
+                            canvas,
+                            item
+                        )
                     }
                 }
 
                 is PaintLayer -> {
                     drawPaintLayer(
-                        canvas = canvas,
-                        layer = item,
-                        liveStrokeBitmap =
-                            if (isLiveStrokeTarget && !activeStrokeIsImage)
-                                strokeBuffer else null
+                        canvas,
+                        item,
+                        if (
+                            isLiveStrokeTarget &&
+                            !activeStrokeIsImage &&
+                            !activeStrokeIsCaption
+                        ) strokeBuffer else null
                     )
                 }
 
                 is CaptionItem -> {
-                    drawCaption(canvas, item)
+                    drawCaption(
+                        canvas,
+                        item,
+                        if (
+                            isLiveStrokeTarget &&
+                            activeStrokeIsCaption
+                        ) strokeBuffer else null
+                    )
 
-                    if (includeSelectionGuides && idx == activeLayerIndex) {
-                        drawCaptionSelectionOutline(canvas, item)
+                    if (
+                        includeSelectionGuides &&
+                        idx == activeLayerIndex
+                    ) {
+                        drawCaptionSelectionOutline(
+                            canvas,
+                            item
+                        )
                     }
                 }
             }
@@ -698,23 +1033,48 @@ class MemeCanvasView(context: Context) : View(context) {
     ) {
         if (width <= 0 || height <= 0) return
 
-        val alphaInt = (layer.opacity.coerceIn(0f, 1f) * 255f).toInt()
-        val srcRect = Rect(0, 0, layer.bitmap.width, layer.bitmap.height)
-        val dstRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val alphaInt = (
+            layer.opacity.coerceIn(0f, 1f) * 255f
+            ).toInt()
+
+        val srcRect = Rect(
+            0,
+            0,
+            layer.bitmap.width,
+            layer.bitmap.height
+        )
+
+        val dstRect = RectF(
+            0f,
+            0f,
+            width.toFloat(),
+            height.toFloat()
+        )
 
         imageDrawPaint.alpha = alphaInt
-        canvas.drawBitmap(layer.bitmap, srcRect, dstRect, imageDrawPaint)
+
+        canvas.drawBitmap(
+            layer.bitmap,
+            srcRect,
+            dstRect,
+            imageDrawPaint
+        )
 
         if (liveStrokeBitmap != null) {
             if (tool == EditorTool.ERASER) {
                 strokeCommitPaint.xfermode =
-                    PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                strokeCommitPaint.alpha = alphaInt
+                    PorterDuffXfermode(
+                        PorterDuff.Mode.DST_OUT
+                    )
+
+                strokeCommitPaint.alpha = eraserOpacity * 255 / 100
             } else {
                 strokeCommitPaint.xfermode = null
-                strokeCommitPaint.alpha =
-                    ((strokeAlpha / 255f) * (alphaInt / 255f) * 255f)
-                        .toInt().coerceIn(0, 255)
+
+                strokeCommitPaint.alpha = (
+                    strokeAlpha *
+                        alphaInt / 255f
+                    ).toInt().coerceIn(0, 255)
             }
 
             canvas.drawBitmap(
@@ -739,34 +1099,61 @@ class MemeCanvasView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return
 
         val m = imageMetrics(layer)
-        val alphaInt = (layer.opacity.coerceIn(0f, 1f) * 255f).toInt()
+
+        val alphaInt = (
+            layer.opacity.coerceIn(0f, 1f) * 255f
+            ).toInt()
 
         val matrix = Matrix().apply {
             postTranslate(
                 -layer.bitmap.width * 0.5f,
                 -layer.bitmap.height * 0.5f
             )
-            postScale(m.totalScale, m.totalScale)
+
+            postScale(
+                m.totalScale,
+                m.totalScale
+            )
+
             postRotate(layer.rotationDeg)
-            postTranslate(m.cx, m.cy)
+
+            postTranslate(
+                m.cx,
+                m.cy
+            )
         }
 
         imageDrawPaint.alpha = alphaInt
-        canvas.drawBitmap(layer.bitmap, matrix, imageDrawPaint)
+
+        canvas.drawBitmap(
+            layer.bitmap,
+            matrix,
+            imageDrawPaint
+        )
 
         if (liveStrokeBitmap != null) {
             if (tool == EditorTool.ERASER) {
                 strokeCommitPaint.xfermode =
-                    PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                strokeCommitPaint.alpha = alphaInt
+                    PorterDuffXfermode(
+                        PorterDuff.Mode.DST_OUT
+                    )
+
+                strokeCommitPaint.alpha =
+                    eraserOpacity * 255 / 100
             } else {
                 strokeCommitPaint.xfermode = null
-                strokeCommitPaint.alpha =
-                    ((strokeAlpha / 255f) * (alphaInt / 255f) * 255f)
-                        .toInt().coerceIn(0, 255)
+
+                strokeCommitPaint.alpha = (
+                    strokeAlpha *
+                        alphaInt / 255f
+                    ).toInt().coerceIn(0, 255)
             }
 
-            canvas.drawBitmap(liveStrokeBitmap, matrix, strokeCommitPaint)
+            canvas.drawBitmap(
+                liveStrokeBitmap,
+                matrix,
+                strokeCommitPaint
+            )
 
             strokeCommitPaint.xfermode = null
             strokeCommitPaint.alpha = 255
@@ -794,12 +1181,19 @@ class MemeCanvasView(context: Context) : View(context) {
         paint.strokeWidth = 3f
         paint.color = Color.parseColor("#7C3AED")
 
-        canvas.drawRect(-halfW, -halfH, halfW, halfH, paint)
+        canvas.drawRect(
+            -halfW,
+            -halfH,
+            halfW,
+            halfH,
+            paint
+        )
 
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
 
         val r = 10f
+
         canvas.drawCircle(-halfW, -halfH, r, paint)
         canvas.drawCircle(halfW, -halfH, r, paint)
         canvas.drawCircle(-halfW, halfH, r, paint)
@@ -808,17 +1202,68 @@ class MemeCanvasView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun captionBounds(caption: CaptionItem): RectF =
-        TextRenderer.bounds(caption, width, height, paint)
+    private fun captionBounds(
+        caption: CaptionItem
+    ): RectF =
+        TextRenderer.bounds(
+            caption,
+            width,
+            height,
+            paint
+        )
 
     private fun drawCaption(
         canvas: Canvas,
-        caption: CaptionItem
+        caption: CaptionItem,
+        liveStrokeBitmap: Bitmap? = null
     ) {
-        TextRenderer.draw(canvas, caption, width, height, paint)
+        if (liveStrokeBitmap == null) {
+            TextRenderer.draw(
+                canvas,
+                caption,
+                width,
+                height,
+                paint
+            )
+            return
+        }
+
+        val previewCaption = caption.copy(
+            eraserMask = caption.eraserMask?.copy(
+                Bitmap.Config.ARGB_8888,
+                true
+            )
+        )
+
+        if (previewCaption.eraserMask == null) {
+            previewCaption.eraserMask =
+                Bitmap.createBitmap(
+                    512,
+                    512,
+                    Bitmap.Config.ARGB_8888
+                ).apply {
+                    setHasAlpha(true)
+                }
+        }
+
+        Canvas(previewCaption.eraserMask!!).drawBitmap(
+            liveStrokeBitmap,
+            0f,
+            0f,
+            Paint(Paint.ANTI_ALIAS_FLAG)
+        )
+
+        TextRenderer.draw(
+            canvas,
+            previewCaption,
+            width,
+            height,
+            paint
+        )
+
+        previewCaption.eraserMask?.recycle()
     }
 
-    // New: visible selection box and corner handles for text.
     private fun drawCaptionSelectionOutline(
         canvas: Canvas,
         caption: CaptionItem
@@ -837,28 +1282,81 @@ class MemeCanvasView(context: Context) : View(context) {
         paint.color = Color.WHITE
 
         val handleRadius = 9f
-        canvas.drawCircle(bounds.left, bounds.top, handleRadius, paint)
-        canvas.drawCircle(bounds.right, bounds.top, handleRadius, paint)
-        canvas.drawCircle(bounds.left, bounds.bottom, handleRadius, paint)
-        canvas.drawCircle(bounds.right, bounds.bottom, handleRadius, paint)
+
+        canvas.drawCircle(
+            bounds.left,
+            bounds.top,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.right,
+            bounds.top,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.left,
+            bounds.bottom,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.right,
+            bounds.bottom,
+            handleRadius,
+            paint
+        )
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2f
         paint.color = Color.parseColor("#7C3AED")
 
-        canvas.drawCircle(bounds.left, bounds.top, handleRadius, paint)
-        canvas.drawCircle(bounds.right, bounds.top, handleRadius, paint)
-        canvas.drawCircle(bounds.left, bounds.bottom, handleRadius, paint)
-        canvas.drawCircle(bounds.right, bounds.bottom, handleRadius, paint)
+        canvas.drawCircle(
+            bounds.left,
+            bounds.top,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.right,
+            bounds.top,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.left,
+            bounds.bottom,
+            handleRadius,
+            paint
+        )
+
+        canvas.drawCircle(
+            bounds.right,
+            bounds.bottom,
+            handleRadius,
+            paint
+        )
 
         paint.style = Paint.Style.FILL
     }
 
-    private fun sampleColorAt(x: Float, y: Float): Int {
+    private fun sampleColorAt(
+        x: Float,
+        y: Float
+    ): Int {
         if (width <= 0 || height <= 0) return color
 
-        val clampedX = x.toInt().coerceIn(0, width - 1)
-        val clampedY = y.toInt().coerceIn(0, height - 1)
+        val clampedX =
+            x.toInt().coerceIn(0, width - 1)
+
+        val clampedY =
+            y.toInt().coerceIn(0, height - 1)
 
         val temp = Bitmap.createBitmap(
             width,
@@ -867,9 +1365,17 @@ class MemeCanvasView(context: Context) : View(context) {
         )
 
         val tempCanvas = Canvas(temp)
-        renderArtwork(tempCanvas, includeSelectionGuides = false)
 
-        val pixel = temp.getPixel(clampedX, clampedY)
+        renderArtwork(
+            tempCanvas,
+            includeSelectionGuides = false
+        )
+
+        val pixel = temp.getPixel(
+            clampedX,
+            clampedY
+        )
+
         temp.recycle()
 
         return Color.rgb(
@@ -882,30 +1388,55 @@ class MemeCanvasView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        renderArtwork(canvas, includeSelectionGuides = true)
+        renderArtwork(
+            canvas,
+            includeSelectionGuides = true
+        )
 
-        if (isSamplingColor && width > 0 && height > 0) {
-            val radius = (min(width, height) * 0.11f).coerceIn(48f, 96f)
+        if (
+            isSamplingColor &&
+            width > 0 &&
+            height > 0
+        ) {
+            val radius = (
+                min(width, height) * 0.11f
+                ).coerceIn(48f, 96f)
 
             val lensCenterX =
-                loupeX.coerceIn(radius + 12f, width - radius - 12f)
+                loupeX.coerceIn(
+                    radius + 12f,
+                    width - radius - 12f
+                )
 
             val lensCenterY =
                 (loupeY - radius * 1.65f)
-                    .coerceIn(radius + 12f, height - radius - 12f)
+                    .coerceIn(
+                        radius + 12f,
+                        height - radius - 12f
+                    )
 
             paint.xfermode = null
             paint.alpha = 255
             paint.style = Paint.Style.FILL
             paint.color = sampledColor
 
-            canvas.drawCircle(lensCenterX, lensCenterY, radius, paint)
+            canvas.drawCircle(
+                lensCenterX,
+                lensCenterY,
+                radius,
+                paint
+            )
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 7f
             paint.color = Color.WHITE
 
-            canvas.drawCircle(lensCenterX, lensCenterY, radius, paint)
+            canvas.drawCircle(
+                lensCenterX,
+                lensCenterY,
+                radius,
+                paint
+            )
 
             paint.strokeWidth = 3f
             paint.color = Color.BLACK
@@ -918,9 +1449,13 @@ class MemeCanvasView(context: Context) : View(context) {
             )
 
             paint.strokeWidth = 2.5f
+
             paint.color =
-                if (Color.luminance(sampledColor) > 0.5)
-                    Color.BLACK else Color.WHITE
+                if (Color.luminance(sampledColor) > 0.5f) {
+                    Color.BLACK
+                } else {
+                    Color.WHITE
+                }
 
             canvas.drawLine(
                 lensCenterX - 12f,
@@ -940,7 +1475,10 @@ class MemeCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun hitTestCaptionIndex(x: Float, y: Float): Int? {
+    private fun hitTestCaptionIndex(
+        x: Float,
+        y: Float
+    ): Int? {
         for (i in elements.indices.reversed()) {
             val item = elements[i]
 
@@ -956,7 +1494,10 @@ class MemeCanvasView(context: Context) : View(context) {
         return null
     }
 
-    private fun hitTestImageIndex(x: Float, y: Float): Int? {
+    private fun hitTestImageIndex(
+        x: Float,
+        y: Float
+    ): Int? {
         if (width <= 0 || height <= 0) return null
 
         for (i in elements.indices.reversed()) {
@@ -974,7 +1515,9 @@ class MemeCanvasView(context: Context) : View(context) {
         return null
     }
 
-    private fun pointerDistance(event: MotionEvent): Float {
+    private fun pointerDistance(
+        event: MotionEvent
+    ): Float {
         if (event.pointerCount < 2) return 0f
 
         return hypot(
@@ -983,7 +1526,9 @@ class MemeCanvasView(context: Context) : View(context) {
         )
     }
 
-    private fun pointerAngleDeg(event: MotionEvent): Float {
+    private fun pointerAngleDeg(
+        event: MotionEvent
+    ): Float {
         if (event.pointerCount < 2) return 0f
 
         return Math.toDegrees(
@@ -994,7 +1539,9 @@ class MemeCanvasView(context: Context) : View(context) {
         ).toFloat()
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
+    override fun onTouchEvent(
+        event: MotionEvent
+    ): Boolean {
         val x = event.x
         val y = event.y
 
@@ -1005,8 +1552,14 @@ class MemeCanvasView(context: Context) : View(context) {
                     isSamplingColor = true
                     loupeX = x
                     loupeY = y
+
                     sampledColor = sampleColorAt(x, y)
-                    onColorSampled?.invoke(sampledColor, false)
+
+                    onColorSampled?.invoke(
+                        sampledColor,
+                        false
+                    )
+
                     invalidate()
                     return true
                 }
@@ -1015,7 +1568,12 @@ class MemeCanvasView(context: Context) : View(context) {
                 MotionEvent.ACTION_CANCEL -> {
                     sampledColor = sampleColorAt(x, y)
                     isSamplingColor = false
-                    onColorSampled?.invoke(sampledColor, true)
+
+                    onColorSampled?.invoke(
+                        sampledColor,
+                        true
+                    )
+
                     invalidate()
                     return true
                 }
@@ -1024,46 +1582,81 @@ class MemeCanvasView(context: Context) : View(context) {
             return true
         }
 
-        if (tool == EditorTool.BRUSH || tool == EditorTool.ERASER) {
+        if (
+            tool == EditorTool.BRUSH ||
+            tool == EditorTool.ERASER
+        ) {
             when (event.actionMasked) {
+
                 MotionEvent.ACTION_DOWN -> {
-                    finishStrokeSession(commitToLayer = false)
+                    finishStrokeSession(false)
 
                     val activeElem =
-                        activeLayerIndex?.let { elements.getOrNull(it) }
+                        activeLayerIndex?.let {
+                            elements.getOrNull(it)
+                        }
 
-                    if (activeElem != null && !activeElem.visible) {
+                    if (
+                        activeElem != null &&
+                        !activeElem.visible
+                    ) {
+                        return true
+                    }
+
+                    // If a caption is selected, erase that caption.
+                    if (
+                        tool == EditorTool.ERASER &&
+                        activeElem is CaptionItem
+                    ) {
+                        saveState()
+
+                        beginStrokeSession(
+                            activeLayerIndex!!,
+                            isImage = false,
+                            startX = x,
+                            startY = y,
+                            isCaption = true
+                        )
+
+                        invalidate()
                         return true
                     }
 
                     if (activeElem is ImageLayer) {
                         saveState()
+
                         beginStrokeSession(
                             activeLayerIndex!!,
                             isImage = true,
                             startX = x,
                             startY = y
                         )
+
                         invalidate()
                         return true
                     }
 
                     if (activeElem is PaintLayer) {
                         saveState()
+
                         beginStrokeSession(
                             activeLayerIndex!!,
                             isImage = false,
                             startX = x,
                             startY = y
                         )
+
                         invalidate()
                         return true
                     }
 
-                    val hitImgIdx = hitTestImageIndex(x, y)
+                    // Find an image under the pointer.
+                    val hitImgIdx =
+                        hitTestImageIndex(x, y)
 
                     if (hitImgIdx != null) {
                         saveState()
+
                         activeLayerIndex = hitImgIdx
                         onLayersChanged?.invoke()
 
@@ -1078,10 +1671,37 @@ class MemeCanvasView(context: Context) : View(context) {
                         return true
                     }
 
+                    // If erasing, check for a caption under the pointer.
+                    if (tool == EditorTool.ERASER) {
+                        val hitCaptionIdx =
+                            hitTestCaptionIndex(x, y)
+
+                        if (hitCaptionIdx != null) {
+                            saveState()
+
+                            activeLayerIndex = hitCaptionIdx
+                            onLayersChanged?.invoke()
+
+                            beginStrokeSession(
+                                hitCaptionIdx,
+                                isImage = false,
+                                startX = x,
+                                startY = y,
+                                isCaption = true
+                            )
+
+                            invalidate()
+                            return true
+                        }
+                    }
+
+                    // Otherwise, create a new paint layer.
                     saveState()
 
                     val paintCount =
-                        elements.count { it is PaintLayer } + 1
+                        elements.count {
+                            it is PaintLayer
+                        } + 1
 
                     val newPaintLayer = PaintLayer(
                         bitmap = createBlankCanvasBitmap(),
@@ -1089,6 +1709,7 @@ class MemeCanvasView(context: Context) : View(context) {
                     )
 
                     elements.add(newPaintLayer)
+
                     activeLayerIndex = elements.lastIndex
                     onLayersChanged?.invoke()
 
@@ -1123,7 +1744,11 @@ class MemeCanvasView(context: Context) : View(context) {
                 MotionEvent.ACTION_CANCEL -> {
                     if (activeStrokeTargetIndex != null) {
                         appendStrokePoint(x, y)
-                        finishStrokeSession(commitToLayer = true)
+
+                        finishStrokeSession(
+                            commitToLayer = true
+                        )
+
                         onLayersChanged?.invoke()
                         invalidate()
                     }
@@ -1148,7 +1773,8 @@ class MemeCanvasView(context: Context) : View(context) {
                 pinchInitialDist = 0f
                 captionPinchInitialDist = 0f
 
-                val touchedCaption = hitTestCaptionIndex(x, y)
+                val touchedCaption =
+                    hitTestCaptionIndex(x, y)
 
                 if (touchedCaption != null) {
                     saveState()
@@ -1158,10 +1784,12 @@ class MemeCanvasView(context: Context) : View(context) {
 
                     onLayersChanged?.invoke()
                     invalidate()
+
                     return true
                 }
 
-                val touchedImage = hitTestImageIndex(x, y)
+                val touchedImage =
+                    hitTestImageIndex(x, y)
 
                 if (touchedImage != null) {
                     saveState()
@@ -1171,10 +1799,14 @@ class MemeCanvasView(context: Context) : View(context) {
 
                     onLayersChanged?.invoke()
 
-                    val layer = elements[touchedImage] as ImageLayer
+                    val layer =
+                        elements[touchedImage] as ImageLayer
 
-                    dragOffsetX = x - (width * layer.xRatio)
-                    dragOffsetY = y - (height * layer.yRatio)
+                    dragOffsetX =
+                        x - width * layer.xRatio
+
+                    dragOffsetY =
+                        y - height * layer.yRatio
 
                     invalidate()
                     return true
@@ -1186,10 +1818,12 @@ class MemeCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_POINTER_DOWN -> {
 
-                // Text pinch and rotation.
                 val capIdx = draggedCaptionIndex
+
                 val caption =
-                    capIdx?.let { elements.getOrNull(it) as? CaptionItem }
+                    capIdx?.let {
+                        elements.getOrNull(it) as? CaptionItem
+                    }
 
                 if (
                     caption != null &&
@@ -1199,17 +1833,25 @@ class MemeCanvasView(context: Context) : View(context) {
                     captionPinchInitialDist =
                         pointerDistance(event).coerceAtLeast(1f)
 
-                    captionPinchInitialScale = caption.scale
-                    captionPinchInitialAngle = pointerAngleDeg(event)
-                    captionPinchInitialRotation = caption.rotationDeg
+                    captionPinchInitialScale =
+                        caption.scale
+
+                    captionPinchInitialAngle =
+                        pointerAngleDeg(event)
+
+                    captionPinchInitialRotation =
+                        caption.rotationDeg
 
                     return true
                 }
 
-                // Existing image pinch and rotation.
-                val imgIdx = draggedImageIndex ?: activeLayerIndex
+                val imgIdx =
+                    draggedImageIndex ?: activeLayerIndex
+
                 val imgLayer =
-                    imgIdx?.let { elements.getOrNull(it) as? ImageLayer }
+                    imgIdx?.let {
+                        elements.getOrNull(it) as? ImageLayer
+                    }
 
                 if (
                     imgLayer != null &&
@@ -1224,23 +1866,35 @@ class MemeCanvasView(context: Context) : View(context) {
                     pinchInitialDist =
                         pointerDistance(event).coerceAtLeast(1f)
 
-                    pinchInitialScale = imgLayer.userScale
-                    pinchInitialAngle = pointerAngleDeg(event)
-                    pinchInitialRotation = imgLayer.rotationDeg
+                    pinchInitialScale =
+                        imgLayer.userScale
+
+                    pinchInitialAngle =
+                        pointerAngleDeg(event)
+
+                    pinchInitialRotation =
+                        imgLayer.rotationDeg
 
                     return true
                 }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (hypot(x - downX, y - downY) > 14f) {
+                if (
+                    hypot(
+                        x - downX,
+                        y - downY
+                    ) > 14f
+                ) {
                     movedBeyondTap = true
                 }
 
-                // Text dragging, resizing and rotation.
                 val capIdx = draggedCaptionIndex
+
                 val caption =
-                    capIdx?.let { elements.getOrNull(it) as? CaptionItem }
+                    capIdx?.let {
+                        elements.getOrNull(it) as? CaptionItem
+                    }
 
                 if (
                     caption != null &&
@@ -1259,7 +1913,7 @@ class MemeCanvasView(context: Context) : View(context) {
                             caption.scale = (
                                 captionPinchInitialScale *
                                     (dist / captionPinchInitialDist)
-                                ).coerceIn(0.5f, 2.0f)
+                                ).coerceIn(0.5f, 2f)
 
                             caption.rotationDeg = (
                                 captionPinchInitialRotation +
@@ -1290,10 +1944,12 @@ class MemeCanvasView(context: Context) : View(context) {
                     return true
                 }
 
-                // Existing image dragging, resizing and rotation.
                 val imgIdx = draggedImageIndex
+
                 val imgLayer =
-                    imgIdx?.let { elements.getOrNull(it) as? ImageLayer }
+                    imgIdx?.let {
+                        elements.getOrNull(it) as? ImageLayer
+                    }
 
                 if (
                     imgLayer != null &&
@@ -1306,15 +1962,21 @@ class MemeCanvasView(context: Context) : View(context) {
                         val angle = pointerAngleDeg(event)
 
                         if (pinchInitialDist <= 0f) {
-                            pinchInitialDist = dist.coerceAtLeast(1f)
-                            pinchInitialScale = imgLayer.userScale
+                            pinchInitialDist =
+                                dist.coerceAtLeast(1f)
+
+                            pinchInitialScale =
+                                imgLayer.userScale
+
                             pinchInitialAngle = angle
-                            pinchInitialRotation = imgLayer.rotationDeg
+
+                            pinchInitialRotation =
+                                imgLayer.rotationDeg
                         } else if (dist > 1f) {
                             imgLayer.userScale = (
                                 pinchInitialScale *
                                     (dist / pinchInitialDist)
-                                ).coerceIn(0.15f, 4.0f)
+                                ).coerceIn(0.15f, 4f)
 
                             imgLayer.rotationDeg = (
                                 pinchInitialRotation +
@@ -1335,10 +1997,12 @@ class MemeCanvasView(context: Context) : View(context) {
                             (midY / height).coerceIn(0.02f, 0.98f)
                     } else {
                         imgLayer.xRatio =
-                            ((x - dragOffsetX) / width).coerceIn(0.02f, 0.98f)
+                            ((x - dragOffsetX) / width)
+                                .coerceIn(0.02f, 0.98f)
 
                         imgLayer.yRatio =
-                            ((y - dragOffsetY) / height).coerceIn(0.02f, 0.98f)
+                            ((y - dragOffsetY) / height)
+                                .coerceIn(0.02f, 0.98f)
                     }
 
                     invalidate()
@@ -1355,15 +2019,20 @@ class MemeCanvasView(context: Context) : View(context) {
                         elements.getOrNull(it) as? ImageLayer
                     }
 
-                if (imgLayer != null && event.pointerCount >= 2) {
+                if (
+                    imgLayer != null &&
+                    event.pointerCount >= 2
+                ) {
                     val remainingIdx =
                         if (event.actionIndex == 0) 1 else 0
 
                     dragOffsetX =
-                        event.getX(remainingIdx) - (width * imgLayer.xRatio)
+                        event.getX(remainingIdx) -
+                            width * imgLayer.xRatio
 
                     dragOffsetY =
-                        event.getY(remainingIdx) - (height * imgLayer.yRatio)
+                        event.getY(remainingIdx) -
+                            height * imgLayer.yRatio
                 }
             }
 
@@ -1424,9 +2093,10 @@ class MemeCanvasView(context: Context) : View(context) {
         )
 
         val canvas = Canvas(out)
+
         renderArtwork(
             canvas,
-            includeSelectionGuides = includeSelectionGuides
+            includeSelectionGuides
         )
 
         return out
