@@ -53,8 +53,13 @@ data class CaptionItem(
 
     var outlineEnabled: Boolean = true,
     var outlineColor: Int = android.graphics.Color.BLACK,
-    var outlineWidth: Float = 0.14f
+    var outlineWidth: Float = 0.14f,
+
+    // Transparent areas in this bitmap erase the corresponding caption pixels.
+    var eraserMask: Bitmap? = null
 ) : CanvasElement {
 
-    override fun cloneItem(): CanvasElement = copy()
+    override fun cloneItem(): CanvasElement = copy(
+        eraserMask = eraserMask?.copy(Bitmap.Config.ARGB_8888, true)
+    )
 }
