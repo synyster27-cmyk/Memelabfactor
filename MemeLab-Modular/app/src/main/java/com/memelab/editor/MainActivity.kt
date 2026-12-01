@@ -69,9 +69,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var opacityLabel: TextView
     private lateinit var opacitySeekBar: SeekBar
     private lateinit var brushSubBar: LinearLayout
+    private lateinit var eraserSettingsBar: LinearLayout
+    private lateinit var eraserOpacityLabel: TextView
+    private lateinit var eraserHardnessLabel: TextView
     private lateinit var smoothLabel: TextView
 
     private var isUpdatingOpacityUi = false
+    private var isUpdatingEraserUi = false
 
     private val toolButtons = mutableMapOf<EditorTool, ImageButton>()
     private val brushStyleButtons = mutableMapOf<BrushStyle, Button>()
@@ -353,6 +357,9 @@ class MainActivity : ComponentActivity() {
         brushSubBar = buildBrushSubBar()
         bottomPanel.addView(brushSubBar)
 
+        eraserSettingsBar = buildEraserSettingsBar()
+        bottomPanel.addView(eraserSettingsBar)
+
         val sizeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -368,7 +375,7 @@ class MainActivity : ComponentActivity() {
         sizeRow.addView(
             brushSizeLabel,
             LinearLayout.LayoutParams(
-                dp(76),
+                dp(100),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
@@ -385,7 +392,13 @@ class MainActivity : ComponentActivity() {
                         fromUser: Boolean
                     ) {
                         val px = p + 2
-                        brushSizeLabel.text = "Size: ${px}px"
+                        val label = if (selectedTool == EditorTool.ERASER) {
+                            "Eraser: ${px}px"
+                        } else {
+                            "Size: ${px}px"
+                        }
+
+                        brushSizeLabel.text = label
                         editor.setBrushSize(px.toFloat())
                     }
 
@@ -442,7 +455,6 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // Text editor: its fill color also updates the main editor color.
         toolRow.addView(
             iconOnlyButton(
                 R.drawable.ic_text,
@@ -554,6 +566,94 @@ class MainActivity : ComponentActivity() {
                 insets
             }
         }
+    }
+
+    private fun buildEraserSettingsBar(): LinearLayout {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(16), dp(2), dp(16), dp(4))
+        }
+
+        fun addSettingRow(
+            labelText: String,
+            initialValue: Int,
+            onValueChanged: (Int) -> Unit
+        ): TextView {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val label = TextView(this).apply {
+                text = "$labelText: $initialValue%"
+                textSize = 11f
+                setTextColor(Color.parseColor("#C5CCE0"))
+            }
+
+            row.addView(
+                label,
+                LinearLayout.LayoutParams(
+                    dp(112),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+
+            val slider = SeekBar(this).apply {
+                max = 100
+                progress = initialValue.coerceIn(0, 100)
+
+                setOnSeekBarChangeListener(
+                    object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(
+                            seekBar: SeekBar?,
+                            progress: Int,
+                            fromUser: Boolean
+                        ) {
+                            if (!isUpdatingEraserUi) {
+                                label.text = "$labelText: $progress%"
+                                onValueChanged(progress)
+                            }
+                        }
+
+                        override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+                        override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                    }
+                )
+            }
+
+            row.addView(
+                slider,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            )
+
+            container.addView(row)
+            return label
+        }
+
+        val opacity = addSettingRow(
+            "Opacity",
+            editor.getEraserOpacity()
+        ) { value ->
+            editor.setEraserOpacity(value.coerceAtLeast(1))
+        }
+
+        val hardness = addSettingRow(
+            "Hardness",
+            editor.getEraserHardness()
+        ) { value ->
+            editor.setEraserHardness(value)
+        }
+
+        eraserOpacityLabel = opacity
+        eraserHardnessLabel = hardness
+
+        return container
     }
 
     private fun headerIconButton(
@@ -2001,10 +2101,24 @@ class MainActivity : ComponentActivity() {
         editor.setTool(tool)
 
         brushSubBar.visibility =
-            if (tool == EditorTool.BRUSH || tool == EditorTool.ERASER) {
+            if (tool == EditorTool.BRUSH) {
                 View.VISIBLE
             } else {
                 View.GONE
+            }
+
+        eraserSettingsBar.visibility =
+            if (tool == EditorTool.ERASER) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+
+        brushSizeLabel.text =
+            if (tool == EditorTool.ERASER) {
+                "Eraser size"
+            } else {
+                "Size"
             }
 
         toolButtons.forEach { (mode, button) ->
